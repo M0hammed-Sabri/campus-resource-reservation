@@ -1,0 +1,274 @@
+from datetime import datetime, timedelta
+
+from fastapi import HTTPException, status
+from sqlalchemy import and_, select, text
+from sqlalchemy.orm import Session
+
+from app.config import settings
+from app.database import utc_now_naive
+from app.models.booking import Booking
+from app.models.enums import BookingStatus, UserRole
+from app.models.resource import Resource
+from app.models.user import User
+from app.patterns.booking_events import BookingEvent, booking_event_bus
+from app.patterns.booking_policy import PolicyViolationError, get_policy_for_role
+from app.patterns.booking_state import (
+    CheckInWindowError,
+    InvalidStateTransitionError,
+    StatePermissionError,
+    get_booking_state,
+)
+from app.schemas.booking import BookingCreate, NoShowSweepResponse
+
+
+ACTIVE_BOOKING_STATUSES = (BookingStatus.CONFIRMED, BookingStatus.CHECKED_IN)
+
+
+def _ensure_owner_or_staff(booking: Booking, actor: User) -> None:
+    if actor.role != UserRole.STAFF and booking.user_id != actor.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="You do not have permission to access or modify this booking.",
+        )
+
+
+def _get_booking_or_404(db: Session, booking_id: int) -> Booking:
+    booking = db.get(Booking, booking_id)
+    if booking is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
+    return booking
+
+
+def sweep_no_shows(db: Session, *, now: datetime | None = None) -> NoShowSweepResponse:
+    """Mark overdue confirmed bookings as no_show and emit domain events for strike tracking."""
+    current_time = now or utc_now_naive()
+    cutoff = current_time - timedelta(minutes=settings.no_show_grace_minutes)
+
+    overdue_bookings = list(
+        db.scalars(
+            select(Booking).where(
+                and_(
+                    Booking.status == BookingStatus.CONFIRMED,
+                    Booking.start_time < cutoff,
+                )
+            )
+        ).all()
+    )
+
+    processed_ids: list[int] = []
+    restricted_user_ids: set[int] = set()
+
+    for booking in overdue_bookings:
+        state = get_booking_state(booking.status)
+        state.mark_no_show(
+            booking, now=current_time, grace_minutes=settings.no_show_grace_minutes
+        )
+        event = BookingEvent(
+            event_type="booking.no_show",
+            booking=booking,
+            occurred_at=current_time,
+        )
+        booking_event_bus.publish(db, event)
+        processed_ids.append(booking.id)
+        if "restricted_user_id" in event.metadata:
+            restricted_user_ids.add(event.metadata["restricted_user_id"])
+
+    if processed_ids:
+        db.commit()
+
+    return NoShowSweepResponse(
+        processed_count=len(processed_ids),
+        booking_ids=processed_ids,
+        restricted_user_ids=sorted(restricted_user_ids),
+    )
+
+
+def create_booking(
+    db: Session, user: User, payload: BookingCreate, *, now: datetime | None = None
+) -> Booking:
+    """Validate policy & time clashes, then persist a new confirmed booking."""
+    current_time = now or utc_now_naive()
+    sweep_no_shows(db, now=current_time)
+    db.refresh(user)
+
+    resource = db.get(Resource, payload.resource_id)
+    if resource is None or not resource.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Resource not found or currently inactive.",
+        )
+
+    active_count = len(
+        db.scalars(
+            select(Booking.id).where(
+                and_(
+                    Booking.user_id == user.id,
+                    Booking.status.in_(ACTIVE_BOOKING_STATUSES),
+                    Booking.end_time > current_time,
+                )
+            )
+        ).all()
+    )
+
+    policy = get_policy_for_role(user.role)
+    try:
+        policy.validate(
+            user=user,
+            start_time=payload.start_time,
+            end_time=payload.end_time,
+            active_booking_count=active_count,
+            club_name=payload.club_name,
+            now=current_time,
+        )
+    except PolicyViolationError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+
+    # Serialize concurrent SQLite writers before checking for overlapping bookings.
+    if db.bind is not None and db.bind.dialect.name == "sqlite" and not db.in_transaction():
+        db.execute(text("BEGIN IMMEDIATE"))
+
+    clashing = db.scalar(
+        select(Booking).where(
+            and_(
+                Booking.resource_id == payload.resource_id,
+                Booking.status.in_(ACTIVE_BOOKING_STATUSES),
+                Booking.start_time < payload.end_time,
+                Booking.end_time > payload.start_time,
+            )
+        )
+    )
+    if clashing is not None:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"Time clash with existing booking #{clashing.id} "
+                f"({clashing.start_time.isoformat()} to {clashing.end_time.isoformat()})."
+            ),
+        )
+
+    booking = Booking(
+        user_id=user.id,
+        resource_id=payload.resource_id,
+        club_name=payload.club_name.strip() if payload.club_name else None,
+        purpose=payload.purpose.strip(),
+        start_time=payload.start_time,
+        end_time=payload.end_time,
+        status=BookingStatus.CONFIRMED,
+    )
+    db.add(booking)
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
+def list_bookings(
+    db: Session,
+    actor: User,
+    *,
+    resource_id: int | None = None,
+    status_filter: BookingStatus | None = None,
+) -> list[Booking]:
+    """List bookings scoped to caller unless caller is staff."""
+    sweep_no_shows(db)
+
+    stmt = select(Booking)
+    if actor.role != UserRole.STAFF:
+        stmt = stmt.where(Booking.user_id == actor.id)
+    if resource_id is not None:
+        stmt = stmt.where(Booking.resource_id == resource_id)
+    if status_filter is not None:
+        stmt = stmt.where(Booking.status == status_filter)
+
+    return list(db.scalars(stmt.order_by(Booking.start_time.desc())).all())
+
+
+def get_booking(db: Session, booking_id: int, actor: User) -> Booking:
+    sweep_no_shows(db)
+    booking = _get_booking_or_404(db, booking_id)
+    _ensure_owner_or_staff(booking, actor)
+    return booking
+
+
+def cancel_booking(db: Session, booking_id: int, actor: User) -> Booking:
+    booking = _get_booking_or_404(db, booking_id)
+    _ensure_owner_or_staff(booking, actor)
+
+    state = get_booking_state(booking.status)
+    try:
+        state.cancel(booking)
+    except InvalidStateTransitionError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
+def check_in_booking(
+    db: Session, booking_id: int, actor: User, *, now: datetime | None = None
+) -> Booking:
+    current_time = now or utc_now_naive()
+    booking = _get_booking_or_404(db, booking_id)
+    _ensure_owner_or_staff(booking, actor)
+
+    state = get_booking_state(booking.status)
+    try:
+        state.check_in(booking, current_time, is_staff=(actor.role == UserRole.STAFF))
+    except (InvalidStateTransitionError, CheckInWindowError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
+def check_in_by_qr(
+    db: Session, token: str, actor: User, *, now: datetime | None = None
+) -> Booking:
+    booking = db.scalar(select(Booking).where(Booking.check_in_token == token))
+    if booking is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND, detail="Invalid QR check-in token."
+        )
+    return check_in_booking(db, booking.id, actor, now=now)
+
+
+def toggle_check_in(
+    db: Session, booking_id: int, actor: User, *, now: datetime | None = None
+) -> Booking:
+    current_time = now or utc_now_naive()
+    booking = _get_booking_or_404(db, booking_id)
+    _ensure_owner_or_staff(booking, actor)
+
+    state = get_booking_state(booking.status)
+    try:
+        state.toggle_check_in(
+            booking, current_time, is_staff=(actor.role == UserRole.STAFF)
+        )
+    except StatePermissionError as exc:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc)) from exc
+    except (InvalidStateTransitionError, CheckInWindowError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
+def check_out_booking(
+    db: Session, booking_id: int, actor: User, *, now: datetime | None = None
+) -> Booking:
+    current_time = now or utc_now_naive()
+    booking = _get_booking_or_404(db, booking_id)
+    _ensure_owner_or_staff(booking, actor)
+
+    state = get_booking_state(booking.status)
+    try:
+        state.check_out(booking, current_time)
+    except InvalidStateTransitionError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+
+    db.commit()
+    db.refresh(booking)
+    return booking
