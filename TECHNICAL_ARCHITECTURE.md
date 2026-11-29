@@ -81,7 +81,7 @@ flowchart TD
 
 ```mermaid
 sequenceDiagram
-    actor User as Student / Club Leader
+    actor User as Student / Club Leader / Staff
     participant Router as Bookings Router
     participant Service as Booking Service
     participant Policy as BookingPolicyStrategy
