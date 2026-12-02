@@ -21,6 +21,7 @@ class Resource(Base):
     )
     location: Mapped[str] = mapped_column(String(150), nullable=False)
     capacity: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    unit_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now_naive, nullable=False)

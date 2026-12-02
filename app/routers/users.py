@@ -6,7 +6,11 @@ from app.database import get_db
 from app.models.enums import UserRole
 from app.models.user import User
 from app.schemas.auth import UserResponse, UserRoleUpdate
-from app.schemas.strike import StrikeResetRequest, UserStrikeStatusResponse
+from app.schemas.strike import (
+    StrikeResetByEmailRequest,
+    StrikeResetRequest,
+    UserStrikeStatusResponse,
+)
 from app.services import strike_service
 
 router = APIRouter(prefix="/api/users", tags=["Users & Strikes"])
@@ -40,6 +44,18 @@ def reset_user_strikes(
 ) -> UserStrikeStatusResponse:
     """Staff-only endpoint to reset a user's strikes and lift booking restrictions."""
     return strike_service.reset_user_strikes(db, user_id, reason=payload.reason)
+
+
+@router.post("/strikes/reset-by-email", response_model=UserStrikeStatusResponse)
+def reset_user_strikes_by_email(
+    payload: StrikeResetByEmailRequest,
+    _: User = Depends(require_roles(UserRole.STAFF)),
+    db: Session = Depends(get_db),
+) -> UserStrikeStatusResponse:
+    """Staff-only endpoint to reset a user's strikes by email."""
+    return strike_service.reset_user_strikes_by_email(
+        db, payload.email, reason=payload.reason
+    )
 
 
 @router.patch("/{user_id}/role", response_model=UserResponse)

@@ -1,7 +1,7 @@
 from datetime import date, datetime, time, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session
 
 from app.models.booking import Booking
@@ -47,16 +47,22 @@ def list_resources(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="end_time must be strictly after start_time.",
             )
-        clashing_resource_ids = select(Booking.resource_id).where(
-            and_(
-                Booking.status.in_(ACTIVE_BOOKING_STATUSES),
-                Booking.start_time < available_end,
-                Booking.end_time > available_start,
+        clashing_rooms_count = (
+            select(func.count(func.distinct(Booking.room_number)))
+            .where(
+                and_(
+                    Booking.resource_id == Resource.id,
+                    Booking.status.in_(ACTIVE_BOOKING_STATUSES),
+                    Booking.start_time < available_end,
+                    Booking.end_time > available_start,
+                )
             )
+            .correlate(Resource)
+            .scalar_subquery()
         )
-        stmt = stmt.where(Resource.id.not_in(clashing_resource_ids))
+        stmt = stmt.where(Resource.unit_count > clashing_rooms_count)
 
-    return list(db.scalars(stmt.order_by(Resource.resource_type, Resource.name)).all())
+    return list(db.scalars(stmt.order_by(Resource.id.asc())).all())
 
 
 def get_resource_or_404(db: Session, resource_id: int) -> Resource:
@@ -92,29 +98,37 @@ def deactivate_resource(db: Session, resource_id: int) -> Resource:
 
 
 def get_resource_availability(
-    db: Session, resource_id: int, target_date: date
+    db: Session,
+    resource_id: int,
+    target_date: date,
+    *,
+    room_number: int | None = None,
 ) -> ResourceAvailabilityResponse:
     """Return active bookings intersecting the requested UTC calendar date."""
+    from app.services.booking_service import sweep_no_shows
+
+    sweep_no_shows(db)
     resource = get_resource_or_404(db, resource_id)
     day_start = datetime.combine(target_date, time.min)
     day_end = day_start + timedelta(days=1)
 
+    conditions = [
+        Booking.resource_id == resource_id,
+        Booking.status.in_(ACTIVE_BOOKING_STATUSES),
+        Booking.start_time < day_end,
+        Booking.end_time > day_start,
+    ]
+    if room_number is not None:
+        conditions.append(Booking.room_number == room_number)
+
     bookings = db.scalars(
-        select(Booking)
-        .where(
-            and_(
-                Booking.resource_id == resource_id,
-                Booking.status.in_(ACTIVE_BOOKING_STATUSES),
-                Booking.start_time < day_end,
-                Booking.end_time > day_start,
-            )
-        )
-        .order_by(Booking.start_time)
+        select(Booking).where(and_(*conditions)).order_by(Booking.start_time)
     ).all()
 
     slots = [
         BookedSlot(
             booking_id=b.id,
+            room_number=b.room_number,
             start_time=b.start_time,
             end_time=b.end_time,
             status=b.status,

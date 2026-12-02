@@ -45,6 +45,7 @@ def test_qr_checkin_toggle_and_checkout_state_machine(
     booking = res.json()
     booking_id = booking["id"]
     qr_token = booking["check_in_token"]
+    assert len(qr_token) == 6 and qr_token.isdigit()
 
     # QR check-in succeeds
     qr_res = client.post(
@@ -118,10 +119,21 @@ def test_checkin_window_too_early_rejected(
         headers=auth_headers(student_user),
     )
     assert res.status_code == 201
-    booking_id = res.json()["id"]
+    booking = res.json()
+    booking_id = booking["id"]
+    token = booking["check_in_token"]
 
-    early_attempt = client.post(
+    # Non-QR direct check-in is restricted to staff
+    direct_denied = client.post(
         f"/api/bookings/{booking_id}/check-in",
+        headers=auth_headers(student_user),
+    )
+    assert direct_denied.status_code == 403
+
+    # QR check-in more than 15 minutes before start_time is rejected
+    early_attempt = client.post(
+        "/api/bookings/check-in/qr",
+        json={"check_in_token": token},
         headers=auth_headers(student_user),
     )
     assert early_attempt.status_code == 409
@@ -263,7 +275,11 @@ def test_auto_checkout_for_labs_and_study_rooms_only(
 
 
 def test_equipment_unreturned_and_damaged_fee_warnings(
-    client: TestClient, db_session: Session, student_user: User, staff_user: User
+    client: TestClient,
+    db_session: Session,
+    student_user: User,
+    club_user: User,
+    staff_user: User,
 ):
     now = utc_now_naive().replace(microsecond=0)
     equip = _create_resource(db_session, "Sony Camera")
@@ -328,5 +344,26 @@ def test_equipment_unreturned_and_damaged_fee_warnings(
     assert w2.json()[0]["issue_type"] == "damaged"
     assert w2.json()[0]["notes"] == "Cracked lens filter"
     assert "pay" in w2.json()[0]["message"].lower()
+
+    # Staff releases the flag -> cleared from booking
+    cleared = client.delete(
+        f"/api/bookings/{overdue_equip.id}/equipment-issue",
+        headers=auth_headers(staff_user),
+    )
+    assert cleared.status_code == 200
+    assert cleared.json()["equipment_issue"] is None
+
+    # Another user cannot book unreturned checked_in equipment until staff checks it out
+    blocked_new = client.post(
+        "/api/bookings",
+        json={
+            "resource_id": equip.id,
+            "start_time": (now + timedelta(hours=2)).isoformat(),
+            "end_time": (now + timedelta(hours=3)).isoformat(),
+            "purpose": "Try to book unreturned camera",
+        },
+        headers=auth_headers(club_user),
+    )
+    assert blocked_new.status_code == 409
 
 

@@ -22,7 +22,7 @@ The backend (`app/`) is organized into a **4-layer separation of concerns** to k
 3. **Domain Patterns Layer (`app/patterns/`)**
    - Encapsulates core business rules behind explicit object-oriented design patterns:
      - **State Pattern** (`booking_state.py`): enforces valid booking lifecycle transitions and check-in time windows.
-     - **Strategy Pattern** (`booking_policy.py`): encapsulates role-specific reservation policies (`student`, `club_leader`, `staff`).
+     - **Strategy Pattern** (`booking_policy.py`): encapsulates role-specific reservation policies (`student`, `club_leader`).
      - **Observer Pattern** (`booking_events.py`): decouples booking `no_show` state transitions from automated strike logging and user restriction.
 
 4. **Persistence Layer (`app/models/`, `app/database.py`)**
@@ -81,7 +81,7 @@ flowchart TD
 
 ```mermaid
 sequenceDiagram
-    actor User as Student / Club Leader / Staff
+    actor User as Student / Club Leader
     participant Router as Bookings Router
     participant Service as Booking Service
     participant Policy as BookingPolicyStrategy
@@ -241,7 +241,7 @@ erDiagram
 
 | Method | Path | Auth / Role | Query / Body Parameters | Success Response |
 | :--- | :--- | :--- | :--- | :--- |
-| `POST` | `/api/bookings` | Any authenticated | `resource_id`, `start_time`, `end_time`, `purpose`, `club_name` (`club_leader`/`staff` only) | `201` `BookingResponse` (includes `check_in_token`) |
+| `POST` | `/api/bookings` | `student` / `club_leader` | `resource_id`, `start_time`, `end_time`, `purpose`, `club_name` (`club_leader` only) | `201` `BookingResponse` (includes `check_in_token`) |
 | `GET` | `/api/bookings` | Owner (`student`/`club_leader`) or All (`staff`) | Query: `resource_id`, `status` | `200` `BookingResponse[]` |
 | `GET` | `/api/bookings/{booking_id}` | Owner or `staff` | — | `200` `BookingResponse` |
 | `PATCH` | `/api/bookings/{booking_id}/cancel` | Owner or `staff` | — | `200` `BookingResponse` (`status: "cancelled"`) |

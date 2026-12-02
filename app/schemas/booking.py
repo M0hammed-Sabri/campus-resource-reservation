@@ -9,6 +9,7 @@ from app.models.enums import BookingStatus
 
 class BookingCreate(BaseModel):
     resource_id: int
+    room_number: int = Field(default=1, ge=1, le=50)
     start_time: datetime
     end_time: datetime
     purpose: str = Field(min_length=3, max_length=300)
@@ -29,7 +30,9 @@ class BookingCreate(BaseModel):
 class BookingResponse(BaseModel):
     id: int
     user_id: int
+    user_email: str | None = None
     resource_id: int
+    room_number: int = 1
     club_name: str | None
     purpose: str
     start_time: datetime
@@ -45,7 +48,7 @@ class BookingResponse(BaseModel):
 
 
 class QrCheckInRequest(BaseModel):
-    check_in_token: str = Field(min_length=8, max_length=64)
+    check_in_token: str = Field(min_length=6, max_length=64)
 
 
 class EquipmentIssueRequest(BaseModel):

@@ -94,23 +94,17 @@ class ClubLeaderBookingPolicy(BookingPolicyStrategy):
         return
 
 
-class StaffBookingPolicy(BookingPolicyStrategy):
-    max_duration_hours = 12
-    max_active_bookings = None
-    advance_days = 90
-    allow_club_name = True
-
-    def _validate_club_field(self, *, user: User, club_name: str | None) -> None:
-        return
-
-
 POLICY_REGISTRY: dict[UserRole, BookingPolicyStrategy] = {
     UserRole.STUDENT: StudentBookingPolicy(),
     UserRole.CLUB_LEADER: ClubLeaderBookingPolicy(),
-    UserRole.STAFF: StaffBookingPolicy(),
 }
 
 
 def get_policy_for_role(role: UserRole) -> BookingPolicyStrategy:
     """Return the booking policy strategy associated with the given UserRole."""
-    return POLICY_REGISTRY[role]
+    policy = POLICY_REGISTRY.get(role)
+    if policy is None:
+        raise PolicyViolationError(
+            f"Role '{role.value}' is not permitted to book resources."
+        )
+    return policy

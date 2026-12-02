@@ -98,10 +98,11 @@ def test_time_clash_validation_and_adjacent_slots(
         headers=auth_headers(club_user),
     )
     assert rebook.status_code == 201
+    assert rebook.json()["user_email"] == club_user.email
 
 
 def test_role_policy_strategy_limits(
-    client: TestClient, db_session: Session, student_user: User, club_user: User
+    client: TestClient, db_session: Session, student_user: User, club_user: User, staff_user: User
 ):
     r1 = _create_resource(db_session, "Room 1")
     r2 = _create_resource(db_session, "Room 2")
@@ -189,3 +190,90 @@ def test_role_policy_strategy_limits(
     )
     assert club_ok.status_code == 201
     assert club_ok.json()["club_name"] == "Robotics Club"
+
+    # Staff cannot book resources
+    staff_denied = client.post(
+        "/api/bookings",
+        json={
+            "resource_id": r3.id,
+            "start_time": (base + timedelta(hours=7)).isoformat(),
+            "end_time": (base + timedelta(hours=8)).isoformat(),
+            "purpose": "Staff attempt",
+        },
+        headers=auth_headers(staff_user),
+    )
+    assert staff_denied.status_code == 403
+
+
+def test_room_number_clash_and_bounds(
+    client: TestClient, db_session: Session, student_user: User, club_user: User
+):
+    pod = Resource(
+        name="Study Pod Multi",
+        resource_type=ResourceType.STUDY_ROOM,
+        location="Library 2F",
+        capacity=4,
+        unit_count=3,
+    )
+    db_session.add(pod)
+    db_session.commit()
+    db_session.refresh(pod)
+
+    start = (utc_now_naive() + timedelta(hours=3)).replace(microsecond=0)
+    end = start + timedelta(hours=1)
+
+    # Room 1 booking succeeds
+    r1 = client.post(
+        "/api/bookings",
+        json={
+            "resource_id": pod.id,
+            "room_number": 1,
+            "start_time": start.isoformat(),
+            "end_time": end.isoformat(),
+            "purpose": "Group study",
+        },
+        headers=auth_headers(student_user),
+    )
+    assert r1.status_code == 201
+
+    # Room 2 at the exact same time succeeds (no clash)
+    r2 = client.post(
+        "/api/bookings",
+        json={
+            "resource_id": pod.id,
+            "room_number": 2,
+            "start_time": start.isoformat(),
+            "end_time": end.isoformat(),
+            "purpose": "Club prep",
+        },
+        headers=auth_headers(club_user),
+    )
+    assert r2.status_code == 201
+
+    # Room 1 again at the same time clashes (409)
+    r1_clash = client.post(
+        "/api/bookings",
+        json={
+            "resource_id": pod.id,
+            "room_number": 1,
+            "start_time": start.isoformat(),
+            "end_time": end.isoformat(),
+            "purpose": "Clash on room 1",
+        },
+        headers=auth_headers(club_user),
+    )
+    assert r1_clash.status_code == 409
+
+    # Room 4 exceeds unit_count=3 (400)
+    bad_room = client.post(
+        "/api/bookings",
+        json={
+            "resource_id": pod.id,
+            "room_number": 4,
+            "start_time": start.isoformat(),
+            "end_time": end.isoformat(),
+            "purpose": "Out of bounds room",
+        },
+        headers=auth_headers(club_user),
+    )
+    assert bad_room.status_code == 400

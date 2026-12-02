@@ -10,6 +10,7 @@ class ResourceCreate(BaseModel):
     resource_type: ResourceType
     location: str = Field(min_length=2, max_length=150)
     capacity: int = Field(default=1, ge=1, le=500)
+    unit_count: int = Field(default=1, ge=1, le=50)
     description: str | None = Field(default=None, max_length=1000)
 
 
@@ -18,6 +19,7 @@ class ResourceUpdate(BaseModel):
     resource_type: ResourceType | None = None
     location: str | None = Field(default=None, min_length=2, max_length=150)
     capacity: int | None = Field(default=None, ge=1, le=500)
+    unit_count: int | None = Field(default=None, ge=1, le=50)
     description: str | None = Field(default=None, max_length=1000)
     is_active: bool | None = None
 
@@ -28,6 +30,7 @@ class ResourceResponse(BaseModel):
     resource_type: ResourceType
     location: str
     capacity: int
+    unit_count: int
     description: str | None
     is_active: bool
     created_at: datetime
@@ -37,6 +40,7 @@ class ResourceResponse(BaseModel):
 
 class BookedSlot(BaseModel):
     booking_id: int
+    room_number: int = 1
     start_time: datetime
     end_time: datetime
     status: BookingStatus

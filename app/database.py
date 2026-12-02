@@ -51,10 +51,23 @@ def init_db() -> None:
     Base.metadata.create_all(bind=engine)
     if settings.database_url.startswith("sqlite"):
         with engine.begin() as conn:
+            res_cols = {
+                row[1]
+                for row in conn.exec_driver_sql("PRAGMA table_info(resources)").fetchall()
+            }
+            if "unit_count" not in res_cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE resources ADD COLUMN unit_count INTEGER NOT NULL DEFAULT 1"
+                )
+
             cols = {
                 row[1]
                 for row in conn.exec_driver_sql("PRAGMA table_info(bookings)").fetchall()
             }
+            if "room_number" not in cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE bookings ADD COLUMN room_number INTEGER NOT NULL DEFAULT 1"
+                )
             if "equipment_issue" not in cols:
                 conn.exec_driver_sql(
                     "ALTER TABLE bookings ADD COLUMN equipment_issue VARCHAR(32)"
@@ -63,6 +76,29 @@ def init_db() -> None:
                 conn.exec_driver_sql(
                     "ALTER TABLE bookings ADD COLUMN equipment_issue_notes VARCHAR(300)"
                 )
+
+            # Convert any legacy hex check_in_token values to unique 6-digit codes.
+            from app.models.booking import generate_check_in_code
+
+            legacy_rows = conn.exec_driver_sql(
+                "SELECT id FROM bookings WHERE LENGTH(check_in_token) != 6"
+            ).fetchall()
+            if legacy_rows:
+                used = {
+                    row[0]
+                    for row in conn.exec_driver_sql(
+                        "SELECT check_in_token FROM bookings"
+                    ).fetchall()
+                }
+                for (bid,) in legacy_rows:
+                    code = generate_check_in_code()
+                    while code in used:
+                        code = generate_check_in_code()
+                    used.add(code)
+                    conn.exec_driver_sql(
+                        "UPDATE bookings SET check_in_token = ? WHERE id = ?",
+                        (code, bid),
+                    )
 
 
 def get_db() -> Generator[Session, None, None]:

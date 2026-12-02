@@ -9,7 +9,6 @@ from app.patterns.booking_policy import (
     BookingPolicyStrategy,
     ClubLeaderBookingPolicy,
     PolicyViolationError,
-    StaffBookingPolicy,
     StudentBookingPolicy,
     get_policy_for_role,
 )
@@ -32,7 +31,6 @@ __all__ = [
     "InvalidStateTransitionError",
     "NoShowStrikeObserver",
     "PolicyViolationError",
-    "StaffBookingPolicy",
     "StatePermissionError",
     "StudentBookingPolicy",
     "booking_event_bus",

@@ -41,14 +41,14 @@ def seed() -> None:
         db.commit()
 
         resources_to_seed = [
-            ("Embedded Systems Lab", ResourceType.LAB, "Engineering Bldg B-204", 24, "Oscilloscopes, FPGA boards, and soldering stations"),
-            ("AI & GPU Lab", ResourceType.LAB, "CS Hall C-102", 18, "Workstations equipped with dual GPUs"),
-            ("Quiet Study Pod A", ResourceType.STUDY_ROOM, "Main Library Floor 2", 4, "Whiteboard and power outlets"),
-            ("Group Collaboration Room 3B", ResourceType.STUDY_ROOM, "Student Center 305", 10, "65-inch display and conference table"),
-            ("Sony A7 IV Camera Kit", ResourceType.EQUIPMENT, "Media Desk Ground Floor", 1, "Includes 24-70mm lens, tripod, and 2 batteries"),
-            ("DJI Mini 4 Pro Drone", ResourceType.EQUIPMENT, "Engineering Maker Cage", 1, "Requires outdoor flight clearance"),
+            ("Embedded Systems Lab", ResourceType.LAB, "Engineering Bldg B-204", 24, 2, "Oscilloscopes, FPGA boards, and soldering stations"),
+            ("AI & GPU Lab", ResourceType.LAB, "CS Hall C-102", 18, 2, "Workstations equipped with dual GPUs"),
+            ("Quiet Study Pod A", ResourceType.STUDY_ROOM, "Main Library Floor 2", 4, 4, "Whiteboard and power outlets"),
+            ("Group Collaboration Room 3B", ResourceType.STUDY_ROOM, "Student Center 305", 10, 3, "65-inch display and conference table"),
+            ("Sony A7 IV Camera Kit", ResourceType.EQUIPMENT, "Media Desk Ground Floor", 1, 1, "Includes 24-70mm lens, tripod, and 2 batteries"),
+            ("DJI Mini 4 Pro Drone", ResourceType.EQUIPMENT, "Engineering Maker Cage", 1, 1, "Requires outdoor flight clearance"),
         ]
-        for name, rtype, location, capacity, description in resources_to_seed:
+        for name, rtype, location, capacity, unit_count, description in resources_to_seed:
             if db.scalar(select(Resource).where(Resource.name == name)) is None:
                 db.add(
                     Resource(
@@ -56,6 +56,7 @@ def seed() -> None:
                         resource_type=rtype,
                         location=location,
                         capacity=capacity,
+                        unit_count=unit_count,
                         description=description,
                     )
                 )

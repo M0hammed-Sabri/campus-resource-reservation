@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     no_show_grace_minutes: int = 15
     strike_threshold: int = 3
     restriction_days: int = 7
+    enable_dev_tools: bool = True
 
     cors_origins: list[str] = ["*"]
 

@@ -5,7 +5,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import settings
 from app.database import init_db
-from app.routers import auth, bookings, resources, users
+from app.routers import auth, bookings, dev, resources, users
 
 
 @asynccontextmanager
@@ -36,9 +36,11 @@ app.include_router(auth.router)
 app.include_router(resources.router)
 app.include_router(bookings.router)
 app.include_router(users.router)
+if settings.enable_dev_tools:
+    app.include_router(dev.router)
 
 
 @app.get("/health", tags=["Health"])
-def health_check() -> dict[str, str]:
-    """Simple liveness endpoint."""
-    return {"status": "ok"}
+def health_check() -> dict[str, str | bool]:
+    """Simple liveness endpoint exposing whether dev tools are active."""
+    return {"status": "ok", "dev_tools": settings.enable_dev_tools}

@@ -97,3 +97,61 @@ def test_resource_crud_filtering_and_availability(
 
     active_only = client.get("/api/resources", headers=auth_headers(student_user))
     assert [r["id"] for r in active_only.json()] == [lab_id]
+
+
+def test_multi_unit_availability_filter(
+    client: TestClient, staff_user: User, student_user: User
+):
+    pod = client.post(
+        "/api/resources",
+        json={
+            "name": "Multi Pod",
+            "resource_type": "study_room",
+            "location": "Lib 3F",
+            "unit_count": 2,
+        },
+        headers=auth_headers(staff_user),
+    ).json()
+
+    start = (utc_now_naive() + timedelta(hours=3)).replace(microsecond=0)
+    end = start + timedelta(hours=1)
+
+    # Book Room 1 -> Room 2 is still free so resource remains in available list
+    b1 = client.post(
+        "/api/bookings",
+        json={
+            "resource_id": pod["id"],
+            "room_number": 1,
+            "start_time": start.isoformat(),
+            "end_time": end.isoformat(),
+            "purpose": "Room 1",
+        },
+        headers=auth_headers(student_user),
+    )
+    assert b1.status_code == 201
+
+    avail1 = client.get(
+        f"/api/resources?start_time={start.isoformat()}&end_time={end.isoformat()}",
+        headers=auth_headers(student_user),
+    )
+    assert pod["id"] in [r["id"] for r in avail1.json()]
+
+    # Book Room 2 -> all units booked, excluded from available list
+    b2 = client.post(
+        "/api/bookings",
+        json={
+            "resource_id": pod["id"],
+            "room_number": 2,
+            "start_time": start.isoformat(),
+            "end_time": end.isoformat(),
+            "purpose": "Room 2",
+        },
+        headers=auth_headers(student_user),
+    )
+    assert b2.status_code == 201
+
+    avail2 = client.get(
+        f"/api/resources?start_time={start.isoformat()}&end_time={end.isoformat()}",
+        headers=auth_headers(student_user),
+    )
+    assert pod["id"] not in [r["id"] for r in avail2.json()]

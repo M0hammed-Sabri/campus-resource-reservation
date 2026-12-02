@@ -60,11 +60,14 @@ def get_resource(
 def get_resource_availability(
     resource_id: int,
     target_date: date = Query(alias="date"),
+    room_number: int | None = Query(default=None, ge=1),
     _: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> ResourceAvailabilityResponse:
     """Return booked slots for a resource on the requested UTC calendar date."""
-    return resource_service.get_resource_availability(db, resource_id, target_date)
+    return resource_service.get_resource_availability(
+        db, resource_id, target_date, room_number=room_number
+    )
 
 
 @router.post("", response_model=ResourceResponse, status_code=status.HTTP_201_CREATED)

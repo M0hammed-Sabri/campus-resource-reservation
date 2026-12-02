@@ -21,10 +21,10 @@ router = APIRouter(prefix="/api/bookings", tags=["Bookings & Check-In"])
 @router.post("", response_model=BookingResponse, status_code=status.HTTP_201_CREATED)
 def create_booking(
     payload: BookingCreate,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(UserRole.STUDENT, UserRole.CLUB_LEADER)),
     db: Session = Depends(get_db),
 ) -> BookingResponse:
-    """Create a booking after policy validation and time-clash checks."""
+    """Create a booking for students or club leaders after policy and time-clash checks."""
     booking = booking_service.create_booking(db, current_user, payload)
     return BookingResponse.model_validate(booking)
 
@@ -97,10 +97,10 @@ def cancel_booking(
 @router.post("/{booking_id}/check-in", response_model=BookingResponse)
 def check_in_booking(
     booking_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_roles(UserRole.STAFF)),
     db: Session = Depends(get_db),
 ) -> BookingResponse:
-    """Transition a confirmed booking to checked_in within the check-in window."""
+    """Staff-only manual check-in; students and club leaders must use QR code check-in."""
     booking = booking_service.check_in_booking(db, booking_id, current_user)
     return BookingResponse.model_validate(booking)
 
@@ -138,4 +138,15 @@ def flag_equipment_issue(
     booking = booking_service.flag_equipment_issue(
         db, booking_id, issue_type=payload.issue_type, notes=payload.notes
     )
+    return BookingResponse.model_validate(booking)
+
+
+@router.delete("/{booking_id}/equipment-issue", response_model=BookingResponse)
+def clear_equipment_issue(
+    booking_id: int,
+    _: User = Depends(require_roles(UserRole.STAFF)),
+    db: Session = Depends(get_db),
+) -> BookingResponse:
+    """Staff-only: release an equipment issue flag from a booking."""
+    booking = booking_service.clear_equipment_issue(db, booking_id)
     return BookingResponse.model_validate(booking)

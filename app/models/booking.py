@@ -1,11 +1,16 @@
 from datetime import datetime
-from uuid import uuid4
+import secrets
 
 from sqlalchemy import DateTime, Enum, ForeignKey, Index, Integer, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.database import Base, utc_now_naive
 from app.models.enums import BookingStatus
+
+
+def generate_check_in_code() -> str:
+    """Generate a 6-digit numeric check-in code."""
+    return f"{secrets.randbelow(1_000_000):06d}"
 
 
 class Booking(Base):
@@ -22,6 +27,7 @@ class Booking(Base):
     resource_id: Mapped[int] = mapped_column(
         ForeignKey("resources.id", ondelete="CASCADE"), nullable=False
     )
+    room_number: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     club_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     purpose: Mapped[str] = mapped_column(String(300), nullable=False)
     start_time: Mapped[datetime] = mapped_column(DateTime, nullable=False)
@@ -32,7 +38,7 @@ class Booking(Base):
         nullable=False,
     )
     check_in_token: Mapped[str] = mapped_column(
-        String(64), unique=True, nullable=False, default=lambda: uuid4().hex
+        String(64), unique=True, nullable=False, default=generate_check_in_code
     )
     checked_in_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     equipment_issue: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -42,3 +48,7 @@ class Booking(Base):
     user = relationship("User", back_populates="bookings")
     resource = relationship("Resource", back_populates="bookings")
     strike_log = relationship("StrikeLog", back_populates="booking", uselist=False)
+
+    @property
+    def user_email(self) -> str | None:
+        return self.user.email if self.user is not None else None

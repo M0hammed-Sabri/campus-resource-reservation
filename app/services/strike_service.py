@@ -1,7 +1,7 @@
 from datetime import datetime
 
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -67,3 +67,14 @@ def reset_user_strikes(
 
     db.commit()
     return get_user_strike_status(db, user_id, now=current_time)
+
+
+def reset_user_strikes_by_email(
+    db: Session, email: str, *, reason: str, now: datetime | None = None
+) -> UserStrikeStatusResponse:
+    """Reset a user's strikes looked up by normalized email."""
+    normalized = email.strip().lower()
+    user = db.scalar(select(User).where(func.lower(User.email) == normalized))
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    return reset_user_strikes(db, user.id, reason=reason, now=now)

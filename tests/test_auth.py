@@ -69,3 +69,12 @@ def test_invalid_login_and_role_guards(client: TestClient, student_user: User, s
     )
     assert promoted.status_code == 200
     assert promoted.json()["role"] == "club_leader"
+
+    # Staff can reset strikes by email
+    reset_email = client.post(
+        "/api/users/strikes/reset-by-email",
+        json={"email": student_user.email, "reason": "Email reset test"},
+        headers=auth_headers(staff_user),
+    )
+    assert reset_email.status_code == 200
+    assert reset_email.json()["no_show_strikes"] == 0

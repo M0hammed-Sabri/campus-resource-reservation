@@ -2,11 +2,11 @@ from datetime import datetime, timedelta
 
 from fastapi import HTTPException, status
 from sqlalchemy import and_, or_, select, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 
 from app.config import settings
 from app.database import utc_now_naive
-from app.models.booking import Booking
+from app.models.booking import Booking, generate_check_in_code
 from app.models.enums import BookingStatus, ResourceType, UserRole
 from app.models.resource import Resource
 from app.models.user import User
@@ -108,6 +108,12 @@ def create_booking(
     db: Session, user: User, payload: BookingCreate, *, now: datetime | None = None
 ) -> Booking:
     """Validate policy & time clashes, then persist a new confirmed booking."""
+    if user.role == UserRole.STAFF:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Staff accounts manage resources and cannot book resources.",
+        )
+
     current_time = now or utc_now_naive()
     sweep_no_shows(db, now=current_time)
     db.refresh(user)
@@ -119,20 +125,34 @@ def create_booking(
             detail="Resource not found or currently inactive.",
         )
 
+    if payload.room_number > resource.unit_count:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid room/unit number {payload.room_number}; '{resource.name}' only has {resource.unit_count} unit(s).",
+        )
+
     active_count = len(
         db.scalars(
-            select(Booking.id).where(
+            select(Booking.id)
+            .join(Resource, Booking.resource_id == Resource.id)
+            .where(
                 and_(
                     Booking.user_id == user.id,
                     Booking.status.in_(ACTIVE_BOOKING_STATUSES),
-                    Booking.end_time > current_time,
+                    or_(
+                        Booking.end_time > current_time,
+                        and_(
+                            Booking.status == BookingStatus.CHECKED_IN,
+                            Resource.resource_type == ResourceType.EQUIPMENT,
+                        ),
+                    ),
                 )
             )
         ).all()
     )
 
-    policy = get_policy_for_role(user.role)
     try:
+        policy = get_policy_for_role(user.role)
         policy.validate(
             user=user,
             start_time=payload.start_time,
@@ -152,6 +172,7 @@ def create_booking(
         select(Booking).where(
             and_(
                 Booking.resource_id == payload.resource_id,
+                Booking.room_number == payload.room_number,
                 Booking.status.in_(ACTIVE_BOOKING_STATUSES),
                 Booking.start_time < payload.end_time,
                 Booking.end_time > payload.start_time,
@@ -168,14 +189,41 @@ def create_booking(
             ),
         )
 
+    if resource.resource_type == ResourceType.EQUIPMENT:
+        unreturned = db.scalar(
+            select(Booking).where(
+                and_(
+                    Booking.resource_id == payload.resource_id,
+                    Booking.room_number == payload.room_number,
+                    Booking.status == BookingStatus.CHECKED_IN,
+                    Booking.end_time <= current_time,
+                )
+            )
+        )
+        if unreturned is not None:
+            db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=(
+                    f"Equipment '{resource.name}' (Booking #{unreturned.id}) is currently "
+                    "unreturned and awaiting staff check-out."
+                ),
+            )
+
+    code = generate_check_in_code()
+    while db.scalar(select(Booking.id).where(Booking.check_in_token == code)) is not None:
+        code = generate_check_in_code()
+
     booking = Booking(
         user_id=user.id,
         resource_id=payload.resource_id,
+        room_number=payload.room_number,
         club_name=payload.club_name.strip() if payload.club_name else None,
         purpose=payload.purpose.strip(),
         start_time=payload.start_time,
         end_time=payload.end_time,
         status=BookingStatus.CONFIRMED,
+        check_in_token=code,
     )
     db.add(booking)
     db.commit()
@@ -193,7 +241,7 @@ def list_bookings(
     """List bookings scoped to caller unless caller is staff."""
     sweep_no_shows(db)
 
-    stmt = select(Booking)
+    stmt = select(Booking).options(joinedload(Booking.user))
     if actor.role != UserRole.STAFF:
         stmt = stmt.where(Booking.user_id == actor.id)
     if resource_id is not None:
@@ -324,6 +372,16 @@ def flag_equipment_issue(
 
     booking.equipment_issue = issue_type
     booking.equipment_issue_notes = notes.strip() if notes else None
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
+def clear_equipment_issue(db: Session, booking_id: int) -> Booking:
+    """Staff-only: release/clear an equipment issue flag after resolution."""
+    booking = _get_booking_or_404(db, booking_id)
+    booking.equipment_issue = None
+    booking.equipment_issue_notes = None
     db.commit()
     db.refresh(booking)
     return booking

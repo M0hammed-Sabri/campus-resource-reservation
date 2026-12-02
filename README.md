@@ -11,7 +11,7 @@ REST API and SQLite database for reserving university labs, study rooms, and equ
 
 ## Software Design Patterns Implemented
 1. **State Pattern** (`app/patterns/booking_state.py`) — `BookingState` (`ConfirmedState`, `CheckedInState`, `CompletedState`, `CancelledState`, `NoShowState`) encapsulates valid booking lifecycle transitions, check-in time windows, check-in status toggling, and no-show transition guards.
-2. **Strategy Pattern** (`app/patterns/booking_policy.py`) — `BookingPolicyStrategy` (`StudentBookingPolicy`, `ClubLeaderBookingPolicy`, `StaffBookingPolicy`) encapsulates role-specific max duration, active booking limits, advance-booking horizons, and club metadata rules.
+2. **Strategy Pattern** (`app/patterns/booking_policy.py`) — `BookingPolicyStrategy` (`StudentBookingPolicy`, `ClubLeaderBookingPolicy`) encapsulates role-specific max duration, active booking limits, advance-booking horizons, and club metadata rules.
 3. **Observer Pattern** (`app/patterns/booking_events.py`) — `BookingEventBus` notifies `NoShowStrikeObserver` whenever a booking transitions to `no_show`, recording an idempotent entry in `strike_logs` and restricting users at 3 strikes.
 
 ## Quickstart
