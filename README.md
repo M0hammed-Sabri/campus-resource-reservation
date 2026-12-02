@@ -8,6 +8,7 @@ REST API and SQLite database for reserving university labs, study rooms, and equ
 - **PyJWT** + **bcrypt** authentication with Role-Based Access Control (`student`, `club_leader`, `staff`)
 - **Pytest** + **HTTPX** test suite
 - **HTML5 / CSS3 / Vanilla JavaScript** (`frontend/index.html`) served via Python `http.server`
+
 ## Software Design Patterns Implemented
 1. **State Pattern** (`app/patterns/booking_state.py`) — `BookingState` (`ConfirmedState`, `CheckedInState`, `CompletedState`, `CancelledState`, `NoShowState`) encapsulates valid booking lifecycle transitions, check-in time windows, check-in status toggling, and no-show transition guards.
 2. **Strategy Pattern** (`app/patterns/booking_policy.py`) — `BookingPolicyStrategy` (`StudentBookingPolicy`, `ClubLeaderBookingPolicy`, `StaffBookingPolicy`) encapsulates role-specific max duration, active booking limits, advance-booking horizons, and club metadata rules.
