@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="UTF-8">
+  <title>Campus Resource Booking</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 850px;
+      margin: 20px auto;
+      padding: 0 15px;
+      background-color: #121417;
+      color: #e6edf3;
+    }
+    .box {
+      background: #1b1f24;
+      border: 1px solid #30363d;
+      padding: 16px;
+      margin-bottom: 15px;
+      border-radius: 6px;
+    }
+    h2, h3 {
+      margin-top: 0;
+      color: #f0f6fc;
+    }
+    label {
+      display: block;
+      font-size: 13px;
+      font-weight: bold;
+      color: #b1bac4;
+      margin-top: 8px;
+      margin-bottom: 2px;
+    }
+    input, select, button {
+      padding: 8px;
+      margin: 4px 0;
+      font-size: 14px;
+    }
+    input, select {
+      width: 100%;
+      box-sizing: border-box;
+      background-color: #242930;
+      color: #e6edf3;
+      border: 1px solid #3b424c;
+      border-radius: 4px;
+      color-scheme: dark;
+    }
+    input::placeholder {
+      color: #7d8590;
+    }
+    input:focus, select:focus {
+      outline: none;
+      border-color: #5882b8;
+    }
+    button {
+      background-color: #2f5d8c;
+      color: #f0f6fc;
+      border: none;
+      border-radius: 4px;
+      cursor: pointer;
+      padding: 8px 14px;
+      margin-top: 8px;
+    }
+    button:hover {
+      background-color: #3a6fa5;
+    }
+    button.red {
+      background-color: #8f3535;
+    }
+    button.red:hover {
+      background-color: #a64040;
+    }
+    button.green {
+      background-color: #2e6f4c;
+    }
+    button.green:hover {
+      background-color: #38825a;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin-top: 10px;
+      font-size: 14px;
+    }
+    th, td {
+      border: 1px solid #30363d;
+      padding: 8px;
+      text-align: left;
+    }
+    th {
+      background-color: #242930;
+      color: #c9d1d9;
+    }
+    tr:nth-child(even) {
+      background-color: #16191e;
+    }
+    hr {
+      border: none;
+      border-top: 1px solid #30363d;
+    }
+    code {
+      background-color: #242930;
+      padding: 2px 5px;
+      border-radius: 3px;
+      color: #c9d1d9;
+    }
+    .msg {
+      padding: 10px 12px;
+      margin-bottom: 12px;
+      border-radius: 4px;
+      display: none;
+    }
+    .err {
+      background: #3b1e22;
+      color: #f3b8be;
+      border: 1px solid #6e3138;
+    }
+    .ok {
+      background: #1b3326;
+      color: #b4e3c7;
+      border: 1px solid #2e5c43;
+    }
+    .hide { display: none; }
+  </style>
+</head>
+<body>
+
+  <h2>Campus Resource Reservation & Check-In</h2>
+  <div id="statusMsg" class="msg"></div>
+
+  <!-- login / register section -->
+  <div id="loginSection" class="box">
+    <h3>Login</h3>
+    <label>Email:</label>
+    <input type="email" id="loginEmail" placeholder="Email">
+    <label>Password:</label>
+    <input type="password" id="loginPass" placeholder="Password">
+    <button onclick="login()">Login</button>
+
+    <hr style="margin: 15px 0;">
+
+    <h3>Register (Student)</h3>
+    <label>Full Name:</label>
+    <input type="text" id="regName" placeholder="Full Name">
+    <label>Email:</label>
+    <input type="email" id="regEmail" placeholder="Email">
+    <label>Password:</label>
+    <input type="password" id="regPass" placeholder="Password (min 6 chars)">
+    <button onclick="register()">Register</button>
+  </div>
+
+  <!-- main page after login -->
+  <div id="mainSection" class="hide">
+    <div class="box">
+      Logged in as: <b id="userName"></b> (<span id="userRole"></span>) |
+      Strikes: <b id="userStrikes">0</b>
+      <button class="red" onclick="logout()" style="float: right; margin-top: 0;">Logout</button>
+    </div>
+
+    <!-- staff section (only shows if role is staff) -->
+    <div id="staffBox" class="box hide">
+      <h3>Staff Controls</h3>
+      <button class="red" onclick="sweepNoShows()" style="margin-top: 0;">Process Overdue No-Shows</button>
+      <hr style="margin: 12px 0;">
+      <label>Resource Name:</label>
+      <input type="text" id="newResName" placeholder="e.g. Lab 101">
+      <label>Resource Type:</label>
+      <select id="newResType">
+        <option value="study_room">study_room</option>
+        <option value="lab">lab</option>
+        <option value="equipment">equipment</option>
+      </select>
+      <label>Location:</label>
+      <input type="text" id="newResLoc" placeholder="e.g. Block A">
+      <label>Capacity:</label>
+      <input type="number" id="newResCap" placeholder="e.g. 4" value="4">
+      <button onclick="addResource()">Add Resource</button>
+    </div>
+
+    <!-- list of available rooms/labs/equipment -->
+    <div class="box">
+      <h3>1. Campus Resources</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Name</th>
+            <th>Type</th>
+            <th>Location</th>
+            <th>Capacity</th>
+          </tr>
+        </thead>
+        <tbody id="resourceList"></tbody>
+      </table>
+    </div>
+
+    <!-- make a booking -->
+    <div class="box">
+      <h3>2. Book a Resource</h3>
+      <label>Choose Resource:</label>
+      <select id="bookResId"></select>
+      <label>Start Time:</label>
+      <input type="datetime-local" id="bookStart">
+      <label>End Time:</label>
+      <input type="datetime-local" id="bookEnd">
+      <label>Purpose:</label>
+      <input type="text" id="bookPurpose" placeholder="e.g. Study for midterm">
+      <button onclick="createBooking()">Book Now</button>
+    </div>
+
+    <!-- qr check-in -->
+    <div class="box">
+      <h3>3. QR Token Check-In</h3>
+      <label>Check-In Token:</label>
+      <input type="text" id="checkInToken" placeholder="Paste check-in token here">
+      <button class="green" onclick="checkIn()">Check In</button>
+      <div id="qrBox" class="hide" style="margin-top: 12px;">
+        <p>Latest Booking QR:</p>
+        <img id="qrImg" width="120" height="120" style="background: #fff; padding: 6px; border-radius: 4px;">
+        <p>Token: <b id="qrText"></b></p>
+      </div>
+    </div>
+
+    <!-- user bookings -->
+    <div class="box">
+      <h3>4. Bookings</h3>
+      <table>
+        <thead>
+          <tr>
+            <th>ID</th>
+            <th>Resource</th>
+            <th>Start</th>
+            <th>End</th>
+            <th>Status</th>
+            <th>Check-In Token</th>
+            <th>Action</th>
+          </tr>
+        </thead>
+        <tbody id="bookingList"></tbody>
+      </table>
+    </div>
+  </div>
+
+<script>
+  const API = "http://127.0.0.1:8000";
+  let token = localStorage.getItem("token") || "";
+
+  function showMessage(text, isError) {
+    const el = document.getElementById("statusMsg");
+    el.innerText = text;
+    el.className = "msg " + (isError ? "err" : "ok");
+    el.style.display = "block";
+    setTimeout(() => { el.style.display = "none"; }, 5000);
+  }
+
+  function formatApiError(data) {
+    if (!data || !data.detail) return "Something went wrong.";
+    if (typeof data.detail === "string") return data.detail;
+    if (Array.isArray(data.detail)) {
+      return data.detail
+        .map(err => `${err.loc ? err.loc[err.loc.length - 1] : "Field"}: ${err.msg}`)
+        .join(" | ");
+    }
+    return JSON.stringify(data.detail);
+  }
+
+  // basic fetch helper
+  async function request(path, method = "GET", body = null) {
+    const opts = {
+      method: method,
+      headers: { "Content-Type": "application/json" }
+    };
+    if (token) {
+      opts.headers["Authorization"] = "Bearer " + token;
+    }
+    if (body) {
+      opts.body = JSON.stringify(body);
+    }
+    const res = await fetch(API + path, opts);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw new Error(formatApiError(data));
+    }
+    return data;
+  }
+
+  async function login() {
+    try {
+      const data = await request("/api/auth/login", "POST", {
+        email: document.getElementById("loginEmail").value,
+        password: document.getElementById("loginPass").value
+      });
+      token = data.access_token;
+      localStorage.setItem("token", token);
+      loadDashboard();
+    } catch (e) {
+      showMessage(e.message, true);
+    }
+  }
+
+  async function register() {
+    try {
+      const data = await request("/api/auth/register", "POST", {
+        full_name: document.getElementById("regName").value,
+        email: document.getElementById("regEmail").value,
+        password: document.getElementById("regPass").value,
+        role: "student"
+      });
+      token = data.access_token;
+      localStorage.setItem("token", token);
+      loadDashboard();
+    } catch (e) {
+      showMessage(e.message, true);
+    }
+  }
+
+  function logout() {
+    token = "";
+    localStorage.removeItem("token");
+    document.getElementById("loginSection").classList.remove("hide");
+    document.getElementById("mainSection").classList.add("hide");
+  }
+
+  async function loadDashboard() {
+    if (!token) return;
+    try {
+      const me = await request("/api/auth/me");
+      document.getElementById("loginSection").classList.add("hide");
+      document.getElementById("mainSection").classList.remove("hide");
+      document.getElementById("userName").innerText = me.full_name;
+      document.getElementById("userRole").innerText = me.role;
+      document.getElementById("userStrikes").innerText = me.no_show_strikes;
+
+      if (me.role === "staff") {
+        document.getElementById("staffBox").classList.remove("hide");
+      } else {
+        document.getElementById("staffBox").classList.add("hide");
+      }
+
+      loadResources();
+      loadBookings();
+    } catch (e) {
+      logout();
+    }
+  }
+
+  async function loadResources() {
+    const list = await request("/api/resources");
+    const tbody = document.getElementById("resourceList");
+    const select = document.getElementById("bookResId");
+    tbody.innerHTML = "";
+    select.innerHTML = "";
+
+    if (!list.length) {
+      tbody.innerHTML = `<tr><td colspan="5">No campus resources added yet (log in as staff to add resources).</td></tr>`;
+      select.innerHTML = `<option value="">-- No resources available --</option>`;
+      return;
+    }
+
+    list.forEach(r => {
+      tbody.innerHTML += `<tr>
+        <td>${r.id}</td>
+        <td>${r.name}</td>
+        <td>${r.resource_type}</td>
+        <td>${r.location}</td>
+        <td>${r.capacity}</td>
+      </tr>`;
+      select.innerHTML += `<option value="${r.id}">${r.name} (${r.location})</option>`;
+    });
+  }
+
+  async function addResource() {
+    try {
+      await request("/api/resources", "POST", {
+        name: document.getElementById("newResName").value,
+        resource_type: document.getElementById("newResType").value,
+        location: document.getElementById("newResLoc").value,
+        capacity: Number(document.getElementById("newResCap").value)
+      });
+      showMessage("Resource added", false);
+      loadResources();
+    } catch (e) {
+      showMessage(e.message, true);
+    }
+  }
+
+  async function createBooking() {
+    try {
+      const resourceId = Number(document.getElementById("bookResId").value);
+      const start = document.getElementById("bookStart").value;
+      const end = document.getElementById("bookEnd").value;
+
+      if (!resourceId) {
+        showMessage("Please select a valid resource first.", true);
+        return;
+      }
+      if (!start || !end) {
+        showMessage("Please enter both start time and end time.", true);
+        return;
+      }
+
+      const startDate = new Date(start);
+      const endDate = new Date(end);
+      if (endDate <= startDate) {
+        showMessage("End time must be after start time.", true);
+        return;
+      }
+
+      const res = await request("/api/bookings", "POST", {
+        resource_id: resourceId,
+        start_time: startDate.toISOString(),
+        end_time: endDate.toISOString(),
+        purpose: document.getElementById("bookPurpose").value
+      });
+      showMessage("Booking confirmed!", false);
+      showQr(res.check_in_token);
+      loadBookings();
+    } catch (e) {
+      showMessage(e.message, true);
+    }
+  }
+
+  function showQr(code) {
+    document.getElementById("qrBox").classList.remove("hide");
+    document.getElementById("qrText").innerText = code;
+    document.getElementById("qrImg").src = "https://api.qrserver.com/v1/create-qr-code/?size=120x120&data=" + code;
+  }
+
+  async function checkIn() {
+    try {
+      await request("/api/bookings/check-in/qr", "POST", {
+        check_in_token: document.getElementById("checkInToken").value.trim()
+      });
+      showMessage("Checked in!", false);
+      loadBookings();
+    } catch (e) {
+      showMessage(e.message, true);
+    }
+  }
+
+  async function cancelBooking(id) {
+    try {
+      await request("/api/bookings/" + id + "/cancel", "PATCH");
+      showMessage("Booking cancelled", false);
+      loadBookings();
+    } catch (e) {
+      showMessage(e.message, true);
+    }
+  }
+
+  async function sweepNoShows() {
+    try {
+      const res = await request("/api/bookings/process-no-shows", "POST");
+      showMessage("Marked " + res.processed_count + " no-show(s)", false);
+      loadDashboard();
+    } catch (e) {
+      showMessage(e.message, true);
+    }
+  }
+  
+function parseUtc(ts) {
+  if (!ts) return new Date();
+  return new Date(ts.endsWith("Z") || ts.includes("+") ? ts : ts + "Z");
+}
+
+  async function loadBookings() {
+    const list = await request("/api/bookings");
+    const tbody = document.getElementById("bookingList");
+    tbody.innerHTML = "";
+
+    if (!list.length) {
+      tbody.innerHTML = `<tr><td colspan="7">No bookings yet.</td></tr>`;
+      return;
+    }
+
+    list.forEach(b => {
+      if (b.status === "confirmed") {
+        showQr(b.check_in_token);
+      }
+      tbody.innerHTML += `<tr>
+        <td>${b.id}</td>
+        <td>${b.resource_id}</td>
+       <td>${parseUtc(b.start_time).toLocaleString()}</td>
+       <td>${parseUtc(b.end_time).toLocaleString()}</td>
+        <td>${b.status}</td>
+        <td><code>${b.check_in_token}</code></td>
+        <td>${b.status === "confirmed" ? `<button class="red" onclick="cancelBooking(${b.id})">Cancel</button>` : "-"}</td>
+      </tr>`;
+    });
+  }
+
+  loadDashboard();
+</script>
+</body>
+</html>
