@@ -37,10 +37,16 @@ class BookingPolicyStrategy(ABC):
             raise PolicyViolationError("Cannot create a booking in the past.")
 
         duration = end_time - start_time
+        total_seconds = int(duration.total_seconds())
+        if duration < timedelta(hours=1) or total_seconds % 3600 != 0:
+            raise PolicyViolationError(
+                "Bookings must be in exact 1-hour session increments (e.g., 1 hour, 2 hours)."
+            )
+
         if duration > timedelta(hours=self.max_duration_hours):
             raise PolicyViolationError(
                 f"Maximum booking duration for role '{user.role.value}' is "
-                f"{self.max_duration_hours} hours."
+                f"{self.max_duration_hours} hours ({self.max_duration_hours} session(s))."
             )
 
         if start_time > now + timedelta(days=self.advance_days):

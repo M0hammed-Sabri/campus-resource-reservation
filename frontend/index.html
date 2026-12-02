@@ -120,6 +120,26 @@
       color: #b4e3c7;
       border: 1px solid #2e5c43;
     }
+    .warn-banner {
+      background: #3d2c12;
+      color: #f8d486;
+      border: 1px solid #8a6318;
+      padding: 12px 14px;
+      margin-bottom: 15px;
+      border-radius: 6px;
+    }
+    .restrict-banner {
+      background: #3b1e22;
+      color: #f3b8be;
+      border: 1px solid #8f3535;
+      padding: 12px 14px;
+      margin-bottom: 15px;
+      border-radius: 6px;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
     .hide { display: none; }
   </style>
 </head>
@@ -153,14 +173,21 @@
   <div id="mainSection" class="hide">
     <div class="box">
       Logged in as: <b id="userName"></b> (<span id="userRole"></span>) |
-      Strikes: <b id="userStrikes">0</b>
+      Strikes: <b id="userStrikes">0</b> / 3
       <button class="red" onclick="logout()" style="float: right; margin-top: 0;">Logout</button>
     </div>
+
+    <div id="restrictionBanner" class="restrict-banner hide"></div>
+    <div id="equipmentWarningBanner" class="warn-banner hide"></div>
 
     <!-- staff section (only shows if role is staff) -->
     <div id="staffBox" class="box hide">
       <h3>Staff Controls</h3>
       <button class="red" onclick="sweepNoShows()" style="margin-top: 0;">Process Overdue No-Shows</button>
+      <div style="display: flex; gap: 8px; align-items: center; margin-top: 10px;">
+        <input type="number" id="resetUserId" placeholder="User ID to reset strikes" style="max-width: 220px;">
+        <button class="green" onclick="resetUserStrikes()" style="margin-top: 4px;">Reset User Strikes</button>
+      </div>
       <hr style="margin: 12px 0;">
       <label>Resource Name:</label>
       <input type="text" id="newResName" placeholder="e.g. Lab 101">
@@ -201,11 +228,15 @@
       <select id="bookResId"></select>
       <label>Start Time:</label>
       <input type="datetime-local" id="bookStart">
-      <label>End Time:</label>
-      <input type="datetime-local" id="bookEnd">
+      <label>Duration (1-Hour Sessions):</label>
+      <select id="bookSessions"></select>
+      <div id="clubNameWrap" class="hide">
+        <label>Club Name (Optional):</label>
+        <input type="text" id="bookClubName" placeholder="e.g. Robotics Club">
+      </div>
       <label>Purpose:</label>
       <input type="text" id="bookPurpose" placeholder="e.g. Study for midterm">
-      <button onclick="createBooking()">Book Now</button>
+      <button id="bookBtn" onclick="createBooking()">Book Now</button>
     </div>
 
     <!-- qr check-in -->
@@ -244,6 +275,8 @@
 <script>
   const API = "http://127.0.0.1:8000";
   let token = localStorage.getItem("token") || "";
+  let currentUserRole = "student";
+  let resourceMap = {};
 
   function showMessage(text, isError) {
     const el = document.getElementById("statusMsg");
@@ -325,11 +358,19 @@
     if (!token) return;
     try {
       const me = await request("/api/auth/me");
+      currentUserRole = me.role;
       document.getElementById("loginSection").classList.add("hide");
       document.getElementById("mainSection").classList.remove("hide");
       document.getElementById("userName").innerText = me.full_name;
       document.getElementById("userRole").innerText = me.role;
       document.getElementById("userStrikes").innerText = me.no_show_strikes;
+
+      populateSessionOptions(me.role);
+      if (me.role === "club_leader" || me.role === "staff") {
+        document.getElementById("clubNameWrap").classList.remove("hide");
+      } else {
+        document.getElementById("clubNameWrap").classList.add("hide");
+      }
 
       if (me.role === "staff") {
         document.getElementById("staffBox").classList.remove("hide");
@@ -337,10 +378,48 @@
         document.getElementById("staffBox").classList.add("hide");
       }
 
-      loadResources();
-      loadBookings();
+      await loadResources();
+      await loadBookings();
+      await loadStrikesAndWarnings();
     } catch (e) {
       logout();
+    }
+  }
+
+  function populateSessionOptions(role) {
+    const maxSessions = role === "staff" ? 12 : (role === "club_leader" ? 4 : 2);
+    const sel = document.getElementById("bookSessions");
+    sel.innerHTML = "";
+    for (let i = 1; i <= maxSessions; i++) {
+      sel.innerHTML += `<option value="${i}">${i} session${i > 1 ? "s" : ""} (${i} hour${i > 1 ? "s" : ""})</option>`;
+    }
+  }
+
+  async function loadStrikesAndWarnings() {
+    const strikeInfo = await request("/api/users/me/strikes");
+    document.getElementById("userStrikes").innerText = strikeInfo.no_show_strikes;
+
+    const rBanner = document.getElementById("restrictionBanner");
+    const bookBtn = document.getElementById("bookBtn");
+    if (strikeInfo.is_restricted) {
+      const until = strikeInfo.restricted_until ? parseUtc(strikeInfo.restricted_until).toLocaleString() : "further notice";
+      rBanner.innerHTML = `<b>BOOKING RESTRICTED:</b> You reached ${strikeInfo.no_show_strikes}/${strikeInfo.strike_threshold} no-show strikes. You cannot make new bookings until <b>${until}</b> (contact staff to reset).`;
+      rBanner.classList.remove("hide");
+      bookBtn.disabled = true;
+    } else {
+      rBanner.classList.add("hide");
+      bookBtn.disabled = false;
+    }
+
+    const warnings = await request("/api/bookings/warnings/me");
+    const wBanner = document.getElementById("equipmentWarningBanner");
+    if (warnings.length) {
+      wBanner.innerHTML = `<b>EQUIPMENT FEE WARNING:</b><ul style="margin: 6px 0 0 18px;">` +
+        warnings.map(w => `<li>${w.message}${w.notes ? ` (Notes: ${w.notes})` : ""}</li>`).join("") +
+        `</ul>`;
+      wBanner.classList.remove("hide");
+    } else {
+      wBanner.classList.add("hide");
     }
   }
 
@@ -357,7 +436,9 @@
       return;
     }
 
+    resourceMap = {};
     list.forEach(r => {
+      resourceMap[r.id] = r;
       tbody.innerHTML += `<tr>
         <td>${r.id}</td>
         <td>${r.name}</td>
@@ -388,33 +469,36 @@
     try {
       const resourceId = Number(document.getElementById("bookResId").value);
       const start = document.getElementById("bookStart").value;
-      const end = document.getElementById("bookEnd").value;
+      const sessions = Number(document.getElementById("bookSessions").value || 1);
 
       if (!resourceId) {
         showMessage("Please select a valid resource first.", true);
         return;
       }
-      if (!start || !end) {
-        showMessage("Please enter both start time and end time.", true);
+      if (!start) {
+        showMessage("Please enter a start time.", true);
         return;
       }
 
       const startDate = new Date(start);
-      const endDate = new Date(end);
-      if (endDate <= startDate) {
-        showMessage("End time must be after start time.", true);
-        return;
-      }
+      const endDate = new Date(startDate.getTime() + sessions * 3600 * 1000);
+      const clubName = document.getElementById("bookClubName").value.trim();
 
-      const res = await request("/api/bookings", "POST", {
+      const payload = {
         resource_id: resourceId,
         start_time: startDate.toISOString(),
         end_time: endDate.toISOString(),
         purpose: document.getElementById("bookPurpose").value
-      });
+      };
+      if (clubName) {
+        payload.club_name = clubName;
+      }
+
+      const res = await request("/api/bookings", "POST", payload);
       showMessage("Booking confirmed!", false);
       showQr(res.check_in_token);
-      loadBookings();
+      await loadBookings();
+      await loadStrikesAndWarnings();
     } catch (e) {
       showMessage(e.message, true);
     }
@@ -443,6 +527,49 @@
       await request("/api/bookings/" + id + "/cancel", "PATCH");
       showMessage("Booking cancelled", false);
       loadBookings();
+    } catch (e) {
+      showMessage(e.message, true);
+    }
+  }
+
+  async function checkOutBooking(id) {
+    try {
+      await request("/api/bookings/" + id + "/check-out", "POST");
+      showMessage("Checked out!", false);
+      await loadBookings();
+      await loadStrikesAndWarnings();
+    } catch (e) {
+      showMessage(e.message, true);
+    }
+  }
+
+  async function flagEquipmentIssue(id) {
+    const issue = prompt("Enter issue type ('damaged' or 'unreturned'):", "damaged");
+    if (!issue) return;
+    const notes = prompt("Optional notes (e.g. broken lens):", "") || "";
+    try {
+      await request("/api/bookings/" + id + "/equipment-issue", "POST", {
+        issue_type: issue.trim().toLowerCase(),
+        notes: notes.trim() || null
+      });
+      showMessage("Equipment issue flagged.", false);
+      await loadBookings();
+      await loadStrikesAndWarnings();
+    } catch (e) {
+      showMessage(e.message, true);
+    }
+  }
+
+  async function resetUserStrikes() {
+    const uid = Number(document.getElementById("resetUserId").value);
+    if (!uid) {
+      showMessage("Enter a valid User ID.", true);
+      return;
+    }
+    try {
+      await request("/api/users/" + uid + "/strikes/reset", "POST", { reason: "Staff UI reset" });
+      showMessage("Strikes reset for user #" + uid, false);
+      await loadStrikesAndWarnings();
     } catch (e) {
       showMessage(e.message, true);
     }
@@ -477,14 +604,28 @@ function parseUtc(ts) {
       if (b.status === "confirmed") {
         showQr(b.check_in_token);
       }
+      const resInfo = resourceMap[b.resource_id];
+      const isEquip = resInfo && resInfo.resource_type === "equipment";
+      const actions = [];
+      if (b.status === "confirmed") {
+        actions.push(`<button class="red" onclick="cancelBooking(${b.id})">Cancel</button>`);
+      }
+      if (b.status === "checked_in") {
+        actions.push(`<button class="green" onclick="checkOutBooking(${b.id})">Check Out</button>`);
+      }
+      if (currentUserRole === "staff" && isEquip) {
+        actions.push(`<button class="red" onclick="flagEquipmentIssue(${b.id})">Flag Issue</button>`);
+      }
+      const issueTag = b.equipment_issue ? `<br><small style="color:#f8d486;">[${b.equipment_issue}]</small>` : "";
+
       tbody.innerHTML += `<tr>
         <td>${b.id}</td>
-        <td>${b.resource_id}</td>
+        <td>${resInfo ? resInfo.name : b.resource_id}</td>
        <td>${parseUtc(b.start_time).toLocaleString()}</td>
        <td>${parseUtc(b.end_time).toLocaleString()}</td>
-        <td>${b.status}</td>
+        <td>${b.status}${issueTag}</td>
         <td><code>${b.check_in_token}</code></td>
-        <td>${b.status === "confirmed" ? `<button class="red" onclick="cancelBooking(${b.id})">Cancel</button>` : "-"}</td>
+        <td>${actions.length ? actions.join(" ") : "-"}</td>
       </tr>`;
     });
   }

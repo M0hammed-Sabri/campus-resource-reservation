@@ -254,3 +254,72 @@ def test_auto_checkout_for_labs_and_study_rooms_only(
     assert statuses[lab_booking.id] == "completed"
     assert statuses[equip_booking.id] == "checked_in"
 
+
+def test_equipment_unreturned_and_damaged_fee_warnings(
+    client: TestClient, db_session: Session, student_user: User, staff_user: User
+):
+    now = utc_now_naive().replace(microsecond=0)
+    equip = _create_resource(db_session, "Sony Camera")
+    room = Resource(
+        name="Study Pod",
+        resource_type=ResourceType.STUDY_ROOM,
+        location="Library",
+        capacity=4,
+    )
+    db_session.add(room)
+    db_session.commit()
+    db_session.refresh(room)
+
+    overdue_equip = Booking(
+        user_id=student_user.id,
+        resource_id=equip.id,
+        purpose="Photo assignment",
+        start_time=now - timedelta(hours=3),
+        end_time=now - timedelta(hours=1),
+        status=BookingStatus.CHECKED_IN,
+        checked_in_at=now - timedelta(hours=3),
+    )
+    room_booking = Booking(
+        user_id=student_user.id,
+        resource_id=room.id,
+        purpose="Reading",
+        start_time=now + timedelta(hours=2),
+        end_time=now + timedelta(hours=3),
+        status=BookingStatus.CONFIRMED,
+    )
+    db_session.add_all([overdue_equip, room_booking])
+    db_session.commit()
+    db_session.refresh(overdue_equip)
+    db_session.refresh(room_booking)
+
+    # Overdue unreturned equipment automatically triggers fee warning
+    w1 = client.get("/api/bookings/warnings/me", headers=auth_headers(student_user))
+    assert w1.status_code == 200
+    assert len(w1.json()) == 1
+    assert w1.json()[0]["issue_type"] == "unreturned"
+    assert "pay" in w1.json()[0]["message"].lower()
+
+    # Cannot flag equipment issue on a study room
+    bad_flag = client.post(
+        f"/api/bookings/{room_booking.id}/equipment-issue",
+        json={"issue_type": "damaged"},
+        headers=auth_headers(staff_user),
+    )
+    assert bad_flag.status_code == 400
+
+    # Staff flags equipment as damaged -> warning updates to damaged fee notice
+    flagged = client.post(
+        f"/api/bookings/{overdue_equip.id}/equipment-issue",
+        json={"issue_type": "damaged", "notes": "Cracked lens filter"},
+        headers=auth_headers(staff_user),
+    )
+    assert flagged.status_code == 200
+    assert flagged.json()["equipment_issue"] == "damaged"
+
+    w2 = client.get("/api/bookings/warnings/me", headers=auth_headers(student_user))
+    assert w2.status_code == 200
+    assert w2.json()[0]["issue_type"] == "damaged"
+    assert w2.json()[0]["notes"] == "Cracked lens filter"
+    assert "pay" in w2.json()[0]["message"].lower()
+
+

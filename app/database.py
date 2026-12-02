@@ -49,6 +49,20 @@ def init_db() -> None:
     import app.models  # noqa: F401  Ensure all models are registered on Base.metadata
 
     Base.metadata.create_all(bind=engine)
+    if settings.database_url.startswith("sqlite"):
+        with engine.begin() as conn:
+            cols = {
+                row[1]
+                for row in conn.exec_driver_sql("PRAGMA table_info(bookings)").fetchall()
+            }
+            if "equipment_issue" not in cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE bookings ADD COLUMN equipment_issue VARCHAR(32)"
+                )
+            if "equipment_issue_notes" not in cols:
+                conn.exec_driver_sql(
+                    "ALTER TABLE bookings ADD COLUMN equipment_issue_notes VARCHAR(300)"
+                )
 
 
 def get_db() -> Generator[Session, None, None]:

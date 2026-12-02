@@ -8,6 +8,8 @@ from app.models.user import User
 from app.schemas.booking import (
     BookingCreate,
     BookingResponse,
+    EquipmentIssueRequest,
+    EquipmentWarningResponse,
     NoShowSweepResponse,
     QrCheckInRequest,
 )
@@ -59,6 +61,15 @@ def process_no_shows(
 ) -> NoShowSweepResponse:
     """Staff-only: sweep overdue confirmed bookings to no_show and apply strikes."""
     return booking_service.sweep_no_shows(db)
+
+
+@router.get("/warnings/me", response_model=list[EquipmentWarningResponse])
+def get_my_equipment_warnings(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[EquipmentWarningResponse]:
+    """Return unreturned or damaged equipment fee warnings for the current user."""
+    return booking_service.get_user_equipment_warnings(db, current_user.id)
 
 
 @router.get("/{booking_id}", response_model=BookingResponse)
@@ -113,4 +124,18 @@ def check_out_booking(
 ) -> BookingResponse:
     """Complete a checked-in booking (checked_in -> completed)."""
     booking = booking_service.check_out_booking(db, booking_id, current_user)
+    return BookingResponse.model_validate(booking)
+
+
+@router.post("/{booking_id}/equipment-issue", response_model=BookingResponse)
+def flag_equipment_issue(
+    booking_id: int,
+    payload: EquipmentIssueRequest,
+    _: User = Depends(require_roles(UserRole.STAFF)),
+    db: Session = Depends(get_db),
+) -> BookingResponse:
+    """Staff-only: flag an equipment booking as damaged or unreturned."""
+    booking = booking_service.flag_equipment_issue(
+        db, booking_id, issue_type=payload.issue_type, notes=payload.notes
+    )
     return BookingResponse.model_validate(booking)

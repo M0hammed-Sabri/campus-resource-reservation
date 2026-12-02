@@ -49,7 +49,7 @@ def test_time_clash_validation_and_adjacent_slots(
         (base, end),
         (base + timedelta(minutes=30), end + timedelta(minutes=30)),
         (base - timedelta(minutes=30), base + timedelta(minutes=30)),
-        (base - timedelta(minutes=15), end + timedelta(minutes=15)),
+        (base - timedelta(hours=1), end + timedelta(hours=1)),
     ]
     for s, e in clashes:
         clash_res = client.post(
@@ -107,6 +107,20 @@ def test_role_policy_strategy_limits(
     r2 = _create_resource(db_session, "Room 2")
     r3 = _create_resource(db_session, "Room 3")
     base = (utc_now_naive() + timedelta(hours=2)).replace(microsecond=0)
+
+    # Student cannot book non-hour increments (e.g. 4 minutes or 90 minutes)
+    for mins in (4, 90):
+        non_hour = client.post(
+            "/api/bookings",
+            json={
+                "resource_id": r1.id,
+                "start_time": base.isoformat(),
+                "end_time": (base + timedelta(minutes=mins)).isoformat(),
+                "purpose": "Short non-hour slot",
+            },
+            headers=auth_headers(student_user),
+        )
+        assert non_hour.status_code == 403
 
     # Student cannot exceed 2 hours
     too_long = client.post(

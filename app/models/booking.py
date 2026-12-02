@@ -35,6 +35,8 @@ class Booking(Base):
         String(64), unique=True, nullable=False, default=lambda: uuid4().hex
     )
     checked_in_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    equipment_issue: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    equipment_issue_notes: Mapped[str | None] = mapped_column(String(300), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utc_now_naive, nullable=False)
 
     user = relationship("User", back_populates="bookings")

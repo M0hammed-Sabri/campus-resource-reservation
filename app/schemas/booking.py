@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -36,6 +37,8 @@ class BookingResponse(BaseModel):
     status: BookingStatus
     check_in_token: str
     checked_in_at: datetime | None
+    equipment_issue: str | None = None
+    equipment_issue_notes: str | None = None
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
@@ -43,6 +46,21 @@ class BookingResponse(BaseModel):
 
 class QrCheckInRequest(BaseModel):
     check_in_token: str = Field(min_length=8, max_length=64)
+
+
+class EquipmentIssueRequest(BaseModel):
+    issue_type: Literal["damaged", "unreturned"]
+    notes: str | None = Field(default=None, max_length=300)
+
+
+class EquipmentWarningResponse(BaseModel):
+    booking_id: int
+    resource_id: int
+    resource_name: str
+    issue_type: Literal["damaged", "unreturned"]
+    message: str
+    notes: str | None = None
+    due_time: datetime
 
 
 class NoShowSweepResponse(BaseModel):

@@ -1,7 +1,7 @@
 from datetime import datetime, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, select, text
+from sqlalchemy import and_, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.config import settings
@@ -18,7 +18,7 @@ from app.patterns.booking_state import (
     StatePermissionError,
     get_booking_state,
 )
-from app.schemas.booking import BookingCreate, NoShowSweepResponse
+from app.schemas.booking import BookingCreate, EquipmentWarningResponse, NoShowSweepResponse
 
 
 ACTIVE_BOOKING_STATUSES = (BookingStatus.CONFIRMED, BookingStatus.CHECKED_IN)
@@ -293,3 +293,78 @@ def check_out_booking(
     db.commit()
     db.refresh(booking)
     return booking
+
+
+def flag_equipment_issue(
+    db: Session,
+    booking_id: int,
+    *,
+    issue_type: str,
+    notes: str | None = None,
+) -> Booking:
+    """Staff-only: flag an equipment booking as damaged or unreturned."""
+    booking = _get_booking_or_404(db, booking_id)
+    resource = db.get(Resource, booking.resource_id)
+    if resource is None or resource.resource_type != ResourceType.EQUIPMENT:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Equipment issue warnings can only be applied to equipment bookings.",
+        )
+
+    booking.equipment_issue = issue_type
+    booking.equipment_issue_notes = notes.strip() if notes else None
+    db.commit()
+    db.refresh(booking)
+    return booking
+
+
+def get_user_equipment_warnings(
+    db: Session, user_id: int, *, now: datetime | None = None
+) -> list[EquipmentWarningResponse]:
+    """Return active warnings for overdue unreturned or staff-flagged damaged equipment."""
+    current_time = now or utc_now_naive()
+    rows = db.execute(
+        select(Booking, Resource)
+        .join(Resource, Booking.resource_id == Resource.id)
+        .where(
+            and_(
+                Booking.user_id == user_id,
+                Resource.resource_type == ResourceType.EQUIPMENT,
+                or_(
+                    Booking.equipment_issue.is_not(None),
+                    and_(
+                        Booking.status == BookingStatus.CHECKED_IN,
+                        Booking.end_time < current_time,
+                    ),
+                ),
+            )
+        )
+        .order_by(Booking.end_time.desc())
+    ).all()
+
+    warnings: list[EquipmentWarningResponse] = []
+    for booking, resource in rows:
+        issue = booking.equipment_issue or "unreturned"
+        if issue == "damaged":
+            msg = (
+                f"WARNING: Equipment '{resource.name}' (Booking #{booking.id}) was reported "
+                "as damaged. You will be required to pay repair or replacement fees."
+            )
+        else:
+            msg = (
+                f"WARNING: Equipment '{resource.name}' (Booking #{booking.id}) is unreturned "
+                "past its due time. Return it immediately or you will be required to pay "
+                "replacement/late fees."
+            )
+        warnings.append(
+            EquipmentWarningResponse(
+                booking_id=booking.id,
+                resource_id=resource.id,
+                resource_name=resource.name,
+                issue_type=issue,
+                message=msg,
+                notes=booking.equipment_issue_notes,
+                due_time=booking.end_time,
+            )
+        )
+    return warnings
