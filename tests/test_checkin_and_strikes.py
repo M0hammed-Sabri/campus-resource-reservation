@@ -201,3 +201,56 @@ def test_no_show_observer_strikes_restriction_and_staff_reset(
         headers=auth_headers(student_user),
     )
     assert allowed.status_code == 201
+
+
+def test_auto_checkout_for_labs_and_study_rooms_only(
+    client: TestClient, db_session: Session, student_user: User
+):
+    now = utc_now_naive().replace(microsecond=0)
+    lab = Resource(
+        name="Physics Lab",
+        resource_type=ResourceType.LAB,
+        location="Sci 101",
+        capacity=15,
+    )
+    equipment = Resource(
+        name="VR Headset",
+        resource_type=ResourceType.EQUIPMENT,
+        location="Media Desk",
+        capacity=1,
+    )
+    db_session.add_all([lab, equipment])
+    db_session.commit()
+    db_session.refresh(lab)
+    db_session.refresh(equipment)
+
+    lab_booking = Booking(
+        user_id=student_user.id,
+        resource_id=lab.id,
+        purpose="Lab experiment",
+        start_time=now - timedelta(hours=2),
+        end_time=now - timedelta(minutes=5),
+        status=BookingStatus.CHECKED_IN,
+        checked_in_at=now - timedelta(hours=2),
+    )
+    equip_booking = Booking(
+        user_id=student_user.id,
+        resource_id=equipment.id,
+        purpose="VR demo",
+        start_time=now - timedelta(hours=2),
+        end_time=now - timedelta(minutes=5),
+        status=BookingStatus.CHECKED_IN,
+        checked_in_at=now - timedelta(hours=2),
+    )
+    db_session.add_all([lab_booking, equip_booking])
+    db_session.commit()
+    db_session.refresh(lab_booking)
+    db_session.refresh(equip_booking)
+
+    # Listing bookings triggers the sweep
+    res = client.get("/api/bookings", headers=auth_headers(student_user))
+    assert res.status_code == 200
+    statuses = {b["id"]: b["status"] for b in res.json()}
+    assert statuses[lab_booking.id] == "completed"
+    assert statuses[equip_booking.id] == "checked_in"
+

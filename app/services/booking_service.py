@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.database import utc_now_naive
 from app.models.booking import Booking
-from app.models.enums import BookingStatus, UserRole
+from app.models.enums import BookingStatus, ResourceType, UserRole
 from app.models.resource import Resource
 from app.models.user import User
 from app.patterns.booking_events import BookingEvent, booking_event_bus
@@ -74,6 +74,27 @@ def sweep_no_shows(db: Session, *, now: datetime | None = None) -> NoShowSweepRe
             restricted_user_ids.add(event.metadata["restricted_user_id"])
 
     if processed_ids:
+        db.commit()
+
+    # Auto-checkout labs and study rooms once their reservation end_time has passed;
+    # equipment remains checked_in until manually checked out.
+    ended_room_bookings = list(
+        db.scalars(
+            select(Booking)
+            .join(Resource, Booking.resource_id == Resource.id)
+            .where(
+                and_(
+                    Booking.status == BookingStatus.CHECKED_IN,
+                    Booking.end_time < current_time,
+                    Resource.resource_type.in_([ResourceType.LAB, ResourceType.STUDY_ROOM]),
+                )
+            )
+        ).all()
+    )
+    for booking in ended_room_bookings:
+        get_booking_state(booking.status).check_out(booking, current_time)
+
+    if ended_room_bookings:
         db.commit()
 
     return NoShowSweepResponse(
