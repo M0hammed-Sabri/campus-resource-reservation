@@ -79,10 +79,17 @@ def test_qr_checkin_toggle_and_checkout_state_machine(
     assert re_checkin.status_code == 200
     assert re_checkin.json()["status"] == "checked_in"
 
-    # Check-out completes the booking
-    checkout = client.post(
+    # Student cannot check out equipment; only staff can confirm equipment return
+    student_checkout = client.post(
         f"/api/bookings/{booking_id}/check-out",
         headers=auth_headers(student_user),
+    )
+    assert student_checkout.status_code == 403
+
+    # Staff check-out completes the equipment booking
+    checkout = client.post(
+        f"/api/bookings/{booking_id}/check-out",
+        headers=auth_headers(staff_user),
     )
     assert checkout.status_code == 200
     assert checkout.json()["status"] == "completed"

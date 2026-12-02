@@ -284,6 +284,17 @@ def check_out_booking(
     booking = _get_booking_or_404(db, booking_id)
     _ensure_owner_or_staff(booking, actor)
 
+    resource = db.get(Resource, booking.resource_id)
+    if (
+        resource is not None
+        and resource.resource_type == ResourceType.EQUIPMENT
+        and actor.role != UserRole.STAFF
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only staff can check out equipment.",
+        )
+
     state = get_booking_state(booking.status)
     try:
         state.check_out(booking, current_time)

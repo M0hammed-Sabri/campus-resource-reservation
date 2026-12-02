@@ -610,7 +610,7 @@ function parseUtc(ts) {
       if (b.status === "confirmed") {
         actions.push(`<button class="red" onclick="cancelBooking(${b.id})">Cancel</button>`);
       }
-      if (b.status === "checked_in") {
+      if (b.status === "checked_in" && (!isEquip || currentUserRole === "staff")) {
         actions.push(`<button class="green" onclick="checkOutBooking(${b.id})">Check Out</button>`);
       }
       if (currentUserRole === "staff" && isEquip) {
