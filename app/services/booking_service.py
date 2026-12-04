@@ -21,7 +21,11 @@ from app.patterns.booking_state import (
 from app.schemas.booking import BookingCreate, EquipmentWarningResponse, NoShowSweepResponse
 
 
-ACTIVE_BOOKING_STATUSES = (BookingStatus.CONFIRMED, BookingStatus.CHECKED_IN)
+ACTIVE_BOOKING_STATUSES = (
+    BookingStatus.CONFIRMED,
+    BookingStatus.CHECKED_IN,
+    BookingStatus.LATE,
+)
 
 
 def _ensure_owner_or_staff(booking: Booking, actor: User) -> None:
@@ -77,7 +81,7 @@ def sweep_no_shows(db: Session, *, now: datetime | None = None) -> NoShowSweepRe
         db.commit()
 
     # Auto-checkout labs and study rooms once their reservation end_time has passed;
-    # equipment remains checked_in until manually checked out.
+    # equipment transitions to 'late' and triggers a strike + fee warning.
     ended_room_bookings = list(
         db.scalars(
             select(Booking)
@@ -94,7 +98,31 @@ def sweep_no_shows(db: Session, *, now: datetime | None = None) -> NoShowSweepRe
     for booking in ended_room_bookings:
         get_booking_state(booking.status).check_out(booking, current_time)
 
-    if ended_room_bookings:
+    late_equipment_bookings = list(
+        db.scalars(
+            select(Booking)
+            .join(Resource, Booking.resource_id == Resource.id)
+            .where(
+                and_(
+                    Booking.status == BookingStatus.CHECKED_IN,
+                    Booking.end_time < current_time,
+                    Resource.resource_type == ResourceType.EQUIPMENT,
+                )
+            )
+        ).all()
+    )
+    for booking in late_equipment_bookings:
+        get_booking_state(booking.status).mark_late(booking, current_time)
+        event = BookingEvent(
+            event_type="booking.late",
+            booking=booking,
+            occurred_at=current_time,
+        )
+        booking_event_bus.publish(db, event)
+        if "restricted_user_id" in event.metadata:
+            restricted_user_ids.add(event.metadata["restricted_user_id"])
+
+    if ended_room_bookings or late_equipment_bookings:
         db.commit()
 
     return NoShowSweepResponse(
@@ -141,6 +169,7 @@ def create_booking(
                     Booking.status.in_(ACTIVE_BOOKING_STATUSES),
                     or_(
                         Booking.end_time > current_time,
+                        Booking.status == BookingStatus.LATE,
                         and_(
                             Booking.status == BookingStatus.CHECKED_IN,
                             Resource.resource_type == ResourceType.EQUIPMENT,
@@ -195,7 +224,7 @@ def create_booking(
                 and_(
                     Booking.resource_id == payload.resource_id,
                     Booking.room_number == payload.room_number,
-                    Booking.status == BookingStatus.CHECKED_IN,
+                    Booking.status.in_([BookingStatus.CHECKED_IN, BookingStatus.LATE]),
                     Booking.end_time <= current_time,
                 )
             )
@@ -390,8 +419,9 @@ def clear_equipment_issue(db: Session, booking_id: int) -> Booking:
 def get_user_equipment_warnings(
     db: Session, user_id: int, *, now: datetime | None = None
 ) -> list[EquipmentWarningResponse]:
-    """Return active warnings for overdue unreturned or staff-flagged damaged equipment."""
+    """Return active warnings for late/unreturned or staff-flagged damaged equipment."""
     current_time = now or utc_now_naive()
+    sweep_no_shows(db, now=current_time)
     rows = db.execute(
         select(Booking, Resource)
         .join(Resource, Booking.resource_id == Resource.id)
@@ -401,6 +431,7 @@ def get_user_equipment_warnings(
                 Resource.resource_type == ResourceType.EQUIPMENT,
                 or_(
                     Booking.equipment_issue.is_not(None),
+                    Booking.status == BookingStatus.LATE,
                     and_(
                         Booking.status == BookingStatus.CHECKED_IN,
                         Booking.end_time < current_time,

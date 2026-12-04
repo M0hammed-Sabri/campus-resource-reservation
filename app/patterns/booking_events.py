@@ -32,10 +32,10 @@ class BookingObserver(ABC):
 
 
 class NoShowStrikeObserver(BookingObserver):
-    """Applies idempotent no-show strikes and temporary booking restrictions."""
+    """Applies idempotent strikes and temporary restrictions on no-show or late return."""
 
     def update(self, db: Session, event: BookingEvent) -> None:
-        if event.event_type != "booking.no_show":
+        if event.event_type not in ("booking.no_show", "booking.late"):
             return
 
         booking = event.booking
@@ -50,10 +50,15 @@ class NoShowStrikeObserver(BookingObserver):
             return
 
         user.no_show_strikes += 1
+        reason = (
+            f"Late equipment return for booking #{booking.id} (resource #{booking.resource_id})"
+            if event.event_type == "booking.late"
+            else f"No-show for booking #{booking.id} (resource #{booking.resource_id})"
+        )
         strike_entry = StrikeLog(
             user_id=user.id,
             booking_id=booking.id,
-            reason=f"No-show for booking #{booking.id} (resource #{booking.resource_id})",
+            reason=reason,
             delta=1,
             created_at=event.occurred_at,
         )
@@ -83,7 +88,9 @@ class BookingEventBus:
 def build_default_event_bus() -> BookingEventBus:
     """Create the default BookingEventBus wired with domain observers."""
     bus = BookingEventBus()
-    bus.subscribe("booking.no_show", NoShowStrikeObserver())
+    strike_observer = NoShowStrikeObserver()
+    bus.subscribe("booking.no_show", strike_observer)
+    bus.subscribe("booking.late", strike_observer)
     return bus
 
 

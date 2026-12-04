@@ -122,10 +122,10 @@ def force_checkout(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Booking not found")
     if current_user.role != UserRole.STAFF and booking.user_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not your booking.")
-    if booking.status != BookingStatus.CHECKED_IN:
+    if booking.status not in (BookingStatus.CHECKED_IN, BookingStatus.LATE):
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Only 'checked_in' bookings can be checked out.",
+            detail="Only 'checked_in' or 'late' bookings can be checked out.",
         )
     booking.status = BookingStatus.COMPLETED
     db.commit()

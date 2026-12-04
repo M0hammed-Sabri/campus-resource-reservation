@@ -16,6 +16,7 @@ class ResourceType(StrEnum):
 class BookingStatus(StrEnum):
     CONFIRMED = "confirmed"
     CHECKED_IN = "checked_in"
+    LATE = "late"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
     NO_SHOW = "no_show"

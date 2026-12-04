@@ -1,7 +1,7 @@
 from datetime import date, datetime, time, timedelta
 
 from fastapi import HTTPException, status
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.booking import Booking
@@ -10,7 +10,11 @@ from app.models.resource import Resource
 from app.schemas.resource import BookedSlot, ResourceAvailabilityResponse, ResourceCreate, ResourceUpdate
 
 
-ACTIVE_BOOKING_STATUSES = (BookingStatus.CONFIRMED, BookingStatus.CHECKED_IN)
+ACTIVE_BOOKING_STATUSES = (
+    BookingStatus.CONFIRMED,
+    BookingStatus.CHECKED_IN,
+    BookingStatus.LATE,
+)
 
 
 def list_resources(
@@ -53,8 +57,13 @@ def list_resources(
                 and_(
                     Booking.resource_id == Resource.id,
                     Booking.status.in_(ACTIVE_BOOKING_STATUSES),
-                    Booking.start_time < available_end,
-                    Booking.end_time > available_start,
+                    or_(
+                        Booking.status == BookingStatus.LATE,
+                        and_(
+                            Booking.start_time < available_end,
+                            Booking.end_time > available_start,
+                        ),
+                    ),
                 )
             )
             .correlate(Resource)
@@ -115,8 +124,10 @@ def get_resource_availability(
     conditions = [
         Booking.resource_id == resource_id,
         Booking.status.in_(ACTIVE_BOOKING_STATUSES),
-        Booking.start_time < day_end,
-        Booking.end_time > day_start,
+        or_(
+            Booking.status == BookingStatus.LATE,
+            and_(Booking.start_time < day_end, Booking.end_time > day_start),
+        ),
     ]
     if room_number is not None:
         conditions.append(Booking.room_number == room_number)

@@ -744,7 +744,8 @@
 
     currentBookedSlots = slots.map(s => ({
       start: parseUtc(s.start_time).getTime(),
-      end: parseUtc(s.end_time).getTime()
+      end: parseUtc(s.end_time).getTime(),
+      status: s.status
     }));
     applyHourAvailability();
   }
@@ -765,7 +766,9 @@
       const hStart = new Date(year, month - 1, day, h, 0, 0, 0).getTime();
       const hEnd = hStart + sessions * 3600 * 1000;
       const isPast = hStart < nowCutoff;
-      const isBooked = currentBookedSlots.some(s => s.start < hEnd && s.end > hStart);
+      const isBooked = currentBookedSlots.some(
+        s => s.status === "late" || (s.start < hEnd && s.end > hStart)
+      );
       const baseLabel = `${String(h).padStart(2, "0")}:00`;
 
       opt.disabled = isPast || isBooked;
@@ -1099,7 +1102,7 @@ function parseUtc(ts) {
     let hasActiveForDev = false;
     let firstConfirmedToken = null;
     list.forEach(b => {
-      if (b.status === "confirmed" || b.status === "checked_in") {
+      if (b.status === "confirmed" || b.status === "checked_in" || b.status === "late") {
         hasActiveForDev = true;
         const rName = resourceMap[b.resource_id] ? resourceMap[b.resource_id].name : `Resource #${b.resource_id}`;
         devSelect.innerHTML += `<option value="${b.id}">#${b.id} - ${escapeHtml(rName)} (${escapeHtml(b.status)})</option>`;
@@ -1116,7 +1119,7 @@ function parseUtc(ts) {
         }
         actions.push(`<button class="red" onclick="cancelBooking(${b.id})">Cancel</button>`);
       }
-      if (b.status === "checked_in" && (!isEquip || currentUserRole === "staff")) {
+      if ((b.status === "checked_in" || b.status === "late") && (!isEquip || currentUserRole === "staff")) {
         actions.push(`<button class="green" onclick="checkOutBooking(${b.id})">Check Out</button>`);
       }
       if (currentUserRole === "staff" && isEquip) {
@@ -1127,6 +1130,9 @@ function parseUtc(ts) {
         }
       }
       const issueTag = b.equipment_issue ? `<br><small style="color:#f8d486;">[${escapeHtml(b.equipment_issue)}]</small>` : "";
+      const statusBadge = b.status === "late"
+        ? `<span style="color:#f8d486; font-weight:bold;">late</span>`
+        : escapeHtml(b.status);
       const resLabel = resInfo ? resInfo.name : `#${b.resource_id}`;
       const roomLabel = (resInfo && (resInfo.resource_type !== "equipment" || resInfo.unit_count > 1))
         ? ` (Room #${b.room_number || 1})`
@@ -1138,7 +1144,7 @@ function parseUtc(ts) {
         <td>${escapeHtml(resLabel + roomLabel)}</td>
        <td>${parseUtc(b.start_time).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</td>
        <td>${parseUtc(b.end_time).toLocaleString([], { dateStyle: "short", timeStyle: "short" })}</td>
-        <td>${escapeHtml(b.status)}${issueTag}</td>
+        <td>${statusBadge}${issueTag}</td>
         <td><code>${escapeHtml(b.check_in_token)}</code></td>
         <td>${actions.length ? `<div class="action-group">${actions.join("")}</div>` : "-"}</td>
       </tr>`;

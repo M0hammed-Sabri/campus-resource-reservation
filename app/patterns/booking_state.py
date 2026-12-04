@@ -42,6 +42,11 @@ class BookingState(ABC):
             f"Cannot check out when booking is '{self.status.value}'."
         )
 
+    def mark_late(self, booking: Booking, now: datetime) -> BookingStatus:
+        raise InvalidStateTransitionError(
+            f"Cannot mark booking as late when status is '{self.status.value}'."
+        )
+
     def cancel(self, booking: Booking) -> BookingStatus:
         raise InvalidStateTransitionError(
             f"Cannot cancel a booking in '{self.status.value}' status."
@@ -123,11 +128,34 @@ class CheckedInState(BookingState):
         booking.status = BookingStatus.COMPLETED
         return BookingStatus.COMPLETED
 
+    def mark_late(self, booking: Booking, now: datetime) -> BookingStatus:
+        if now <= booking.end_time:
+            raise InvalidStateTransitionError(
+                "Booking has not passed its end_time yet."
+            )
+        booking.status = BookingStatus.LATE
+        return BookingStatus.LATE
+
     def mark_no_show(
         self, booking: Booking, now: datetime, grace_minutes: int
     ) -> BookingStatus:
         raise InvalidStateTransitionError(
             "Cannot mark a checked-in booking as no_show."
+        )
+
+
+class LateState(BookingState):
+    status = BookingStatus.LATE
+
+    def check_out(self, booking: Booking, now: datetime) -> BookingStatus:
+        booking.status = BookingStatus.COMPLETED
+        return BookingStatus.COMPLETED
+
+    def mark_no_show(
+        self, booking: Booking, now: datetime, grace_minutes: int
+    ) -> BookingStatus:
+        raise InvalidStateTransitionError(
+            "Late bookings cannot be marked no_show."
         )
 
 
@@ -161,6 +189,7 @@ class NoShowState(BookingState):
 STATE_REGISTRY: dict[BookingStatus, BookingState] = {
     BookingStatus.CONFIRMED: ConfirmedState(),
     BookingStatus.CHECKED_IN: CheckedInState(),
+    BookingStatus.LATE: LateState(),
     BookingStatus.COMPLETED: CompletedState(),
     BookingStatus.CANCELLED: CancelledState(),
     BookingStatus.NO_SHOW: NoShowState(),

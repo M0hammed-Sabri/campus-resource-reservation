@@ -266,12 +266,16 @@ def test_auto_checkout_for_labs_and_study_rooms_only(
     db_session.refresh(lab_booking)
     db_session.refresh(equip_booking)
 
-    # Listing bookings triggers the sweep
+    # Listing bookings triggers the sweep: lab auto-completes, equipment becomes 'late' + 1 strike
     res = client.get("/api/bookings", headers=auth_headers(student_user))
     assert res.status_code == 200
     statuses = {b["id"]: b["status"] for b in res.json()}
     assert statuses[lab_booking.id] == "completed"
-    assert statuses[equip_booking.id] == "checked_in"
+    assert statuses[equip_booking.id] == "late"
+
+    strikes = client.get("/api/users/me/strikes", headers=auth_headers(student_user))
+    assert strikes.status_code == 200
+    assert strikes.json()["no_show_strikes"] == 1
 
 
 def test_equipment_unreturned_and_damaged_fee_warnings(
@@ -315,12 +319,16 @@ def test_equipment_unreturned_and_damaged_fee_warnings(
     db_session.refresh(overdue_equip)
     db_session.refresh(room_booking)
 
-    # Overdue unreturned equipment automatically triggers fee warning
+    # Overdue unreturned equipment transitions to 'late', triggers fee warning + 1 strike
     w1 = client.get("/api/bookings/warnings/me", headers=auth_headers(student_user))
     assert w1.status_code == 200
     assert len(w1.json()) == 1
     assert w1.json()[0]["issue_type"] == "unreturned"
     assert "pay" in w1.json()[0]["message"].lower()
+
+    strikes = client.get("/api/users/me/strikes", headers=auth_headers(student_user))
+    assert strikes.status_code == 200
+    assert strikes.json()["no_show_strikes"] == 1
 
     # Cannot flag equipment issue on a study room
     bad_flag = client.post(
@@ -353,7 +361,7 @@ def test_equipment_unreturned_and_damaged_fee_warnings(
     assert cleared.status_code == 200
     assert cleared.json()["equipment_issue"] is None
 
-    # Another user cannot book unreturned checked_in equipment until staff checks it out
+    # Another user cannot book unreturned late equipment until staff checks it out
     blocked_new = client.post(
         "/api/bookings",
         json={
@@ -365,5 +373,20 @@ def test_equipment_unreturned_and_damaged_fee_warnings(
         headers=auth_headers(club_user),
     )
     assert blocked_new.status_code == 409
+
+    # Late equipment is excluded from future availability filter until returned
+    avail = client.get(
+        f"/api/resources?start_time={(now + timedelta(hours=2)).isoformat()}&end_time={(now + timedelta(hours=3)).isoformat()}",
+        headers=auth_headers(club_user),
+    )
+    assert equip.id not in [r["id"] for r in avail.json()]
+
+    # Staff checks out late equipment -> transitions to completed and frees equipment
+    staff_co = client.post(
+        f"/api/bookings/{overdue_equip.id}/check-out",
+        headers=auth_headers(staff_user),
+    )
+    assert staff_co.status_code == 200
+    assert staff_co.json()["status"] == "completed"
 
 
